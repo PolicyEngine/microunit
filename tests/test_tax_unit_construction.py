@@ -277,6 +277,171 @@ def test_separated_head_claiming_reference_person_and_their_child():
     assert _decoded_statuses(tax_unit) == ["SEPARATE"]
 
 
+def test_filing_parent_claims_both_children_before_grandparent():
+    # The grandparent pays $104,900/$174,900 of the 30-year-old's support.
+    # Only the 32-year-old can claim the two children as a parent and file
+    # as HOH with them. The grandparent files as HOH with the 30-year-old.
+    income = [104_900, 0, 70_000, 0, 0]
+    person = _person_fixture(
+        A_AGE=[53, 30, 32, 8, 6],
+        A_EXPRRP=[1, 5, 10, 7, 7],
+        PEPAR1=[-1, 1, -1, 2, 2],
+        PEPAR2=[-1, -1, -1, 3, 3],
+        WSAL_VAL=income,
+        PTOTVAL=income,
+    )
+
+    assignments, tax_unit = construct_tax_units(person, year=2024)
+
+    assert assignments["TAX_ID"].tolist() == [1, 1, 2, 2, 2]
+    assert _decoded_roles(assignments) == [
+        "HEAD",
+        "DEPENDENT",
+        "HEAD",
+        "DEPENDENT",
+        "DEPENDENT",
+    ]
+    assert _decoded_statuses(tax_unit) == ["HEAD_OF_HOUSEHOLD"] * 2
+
+
+def test_filing_parent_claims_baby_of_dependent_reference_person():
+    # The 40-year-old pays $42,000/$65,000 of the reference person's support
+    # and claims them. The baby's other parent, 23, claims the baby and files
+    # as HOH even though the grandparent now heads the reference unit.
+    income = [0, 42_000, 23_000, 0]
+    person = _person_fixture(
+        A_AGE=[21, 40, 23, 0],
+        A_EXPRRP=[1, 8, 12, 5],
+        PEPAR1=[2, -1, -1, 1],
+        PEPAR2=[-1, -1, -1, 3],
+        WSAL_VAL=income,
+        PTOTVAL=income,
+    )
+
+    assignments, tax_unit = construct_tax_units(person, year=2024)
+
+    assert assignments["TAX_ID"].tolist() == [1, 1, 2, 2]
+    assert _decoded_roles(assignments) == ["DEPENDENT", "HEAD", "HEAD", "DEPENDENT"]
+    assert _decoded_statuses(tax_unit) == ["HEAD_OF_HOUSEHOLD"] * 2
+
+
+@pytest.mark.parametrize(
+    ("age", "student", "income"),
+    [
+        # The sibling pays $65,000/$105,000 of the 44-year-old's support.
+        # The 39-year-old is the only filing parent and files as HOH with
+        # the 13-year-old or the full-time student under 24.
+        pytest.param(13, 0, [0, 65_000, 40_000, 0], id="minor"),
+        pytest.param(20, 1, [0, 65_000, 40_000, 0], id="student"),
+        # The 44-year-old initially wins on income but the sibling pays
+        # $14,000 * 65/68 of their $18,000 support. The student must move
+        # to the 39-year-old's HOH unit when the first parent is claimed.
+        pytest.param(
+            20, 1, [4_000, 65_000, 3_000, 0], id="student-parent-claimed-later"
+        ),
+    ],
+)
+def test_filing_parent_claims_child_before_sibling(age, student, income):
+    person = _person_fixture(
+        A_AGE=[44, 23, 39, age],
+        A_EXPRRP=[1, 5, 12, 5],
+        PEPAR1=[-1, 1, -1, 1],
+        PEPAR2=[-1, -1, -1, 3],
+        A_ENRLW=[0, 0, 0, student],
+        A_FTPT=[0, 0, 0, student],
+        WSAL_VAL=income,
+        PTOTVAL=income,
+    )
+
+    assignments, tax_unit = construct_tax_units(person, year=2024)
+
+    assert assignments["TAX_ID"].tolist() == [1, 1, 2, 2]
+    assert _decoded_roles(assignments) == ["DEPENDENT", "HEAD", "HEAD", "DEPENDENT"]
+    assert _decoded_statuses(tax_unit) == ["HEAD_OF_HOUSEHOLD"] * 2
+
+
+def test_filing_parent_as_spouse_claims_child_before_grandparent():
+    # The grandparent covers 60% of the 30-year-old's support. The child's
+    # other parent is the spouse on the joint return, so the child joins it.
+    income = [60_000, 0, 25_000, 15_000, 0]
+    person = _person_fixture(
+        A_AGE=[60, 30, 40, 32, 8],
+        A_EXPRRP=[1, 5, 12, 12, 7],
+        A_MARITL=[7, 7, 1, 1, 7],
+        A_SPOUSE=[0, 0, 4, 3, 0],
+        PEPAR1=[-1, 1, -1, -1, 4],
+        PEPAR2=[-1, -1, -1, -1, 2],
+        WSAL_VAL=income,
+        PTOTVAL=income,
+    )
+
+    assignments, tax_unit = construct_tax_units(person, year=2024)
+
+    assert assignments["TAX_ID"].tolist() == [1, 1, 2, 2, 2]
+    assert _decoded_roles(assignments) == [
+        "HEAD",
+        "DEPENDENT",
+        "HEAD",
+        "SPOUSE",
+        "DEPENDENT",
+    ]
+    assert _decoded_statuses(tax_unit) == ["HEAD_OF_HOUSEHOLD", "JOINT"]
+
+
+def test_filing_teen_parent_precedes_reference_unit():
+    # The 17-year-old earns above the gross income limit and heads a unit.
+    # The baby makes that parent HOH even though the grandparent is the reference.
+    person = _person_fixture(
+        A_AGE=[40, 0, 17],
+        A_EXPRRP=[1, 7, 5],
+        PEPAR1=[-1, 3, -1],
+        WSAL_VAL=[60_000, 0, 6_000],
+        PTOTVAL=[60_000, 0, 6_000],
+    )
+
+    assignments, tax_unit = construct_tax_units(person, year=2024)
+
+    assert assignments["TAX_ID"].tolist() == [1, 2, 2]
+    assert _decoded_roles(assignments) == ["HEAD", "DEPENDENT", "HEAD"]
+    assert _decoded_statuses(tax_unit) == ["SINGLE", "HEAD_OF_HOUSEHOLD"]
+
+
+def test_child_follows_only_dependent_parent_to_grandparent():
+    # The grandparent pays all $20,000 per person. With no other parent
+    # present, the 10-year-old follows the dependent parent into the HOH unit.
+    person = _person_fixture(
+        A_AGE=[60, 30, 10],
+        A_EXPRRP=[1, 5, 7],
+        PEPAR1=[-1, 1, 2],
+        WSAL_VAL=[60_000, 0, 0],
+        PTOTVAL=[60_000, 0, 0],
+    )
+
+    assignments, tax_unit = construct_tax_units(person, year=2024)
+
+    assert assignments["TAX_ID"].tolist() == [1, 1, 1]
+    assert _decoded_roles(assignments) == ["HEAD", "DEPENDENT", "DEPENDENT"]
+    assert _decoded_statuses(tax_unit) == ["HEAD_OF_HOUSEHOLD"]
+
+
+def test_sibling_claims_supported_adult_with_filing_parent():
+    # At 30 the sibling fails the child age test. The reference person pays
+    # $20,000 of their $30,000 support and claims them. The parent files single.
+    person = _person_fixture(
+        A_AGE=[35, 60, 30],
+        A_EXPRRP=[1, 8, 9],
+        PEPAR1=[2, -1, 2],
+        WSAL_VAL=[60_000, 30_000, 0],
+        PTOTVAL=[60_000, 30_000, 0],
+    )
+
+    assignments, tax_unit = construct_tax_units(person, year=2024)
+
+    assert assignments["TAX_ID"].tolist() == [1, 2, 1]
+    assert _decoded_roles(assignments) == ["HEAD", "HEAD", "DEPENDENT"]
+    assert _decoded_statuses(tax_unit) == ["HEAD_OF_HOUSEHOLD", "SINGLE"]
+
+
 def test_construct_tax_units_can_roll_child_of_claimed_adult_up_to_grandparent():
     person = _person_fixture(
         A_AGE=[70, 22, 4],
@@ -1071,6 +1236,34 @@ def _by_line(person):
     return result
 
 
+def _assert_qualifying_children_stay_with_filing_parents(rows, result):
+    filing_units = {
+        line: head
+        for line, (head, role, _, _) in result.items()
+        if role in {"HEAD", "SPOUSE"}
+    }
+    for line, row in rows.items():
+        head, role, _, _ = result[line]
+        if role != "DEPENDENT":
+            continue
+        student = row.A_ENRLW == 1 and (row.A_FTPT == 1 or row.A_HSCOL in {1, 2})
+        disabled = 1 in (
+            row.PEDISDRS,
+            row.PEDISEAR,
+            row.PEDISEYE,
+            row.PEDISOUT,
+            row.PEDISPHY,
+            row.PEDISREM,
+        )
+        if not (row.A_AGE < 19 or (student and row.A_AGE < 24) or disabled):
+            continue
+        parent_units = {
+            filing_units[p] for p in (row.PEPAR1, row.PEPAR2) if p in filing_units
+        }
+        if parent_units:
+            assert head in parent_units
+
+
 def _assert_separated_heads_have_dependent_child(rows, filers, result):
     for head, row in rows.items():
         _, role, _, status = result[head]
@@ -1162,3 +1355,4 @@ def test_construct_tax_units_household_properties(household):
     _assert_adult_claims(rows, filers, result)
     assert _by_line(person.iloc[[i - 1 for i in row_order]]) == result
     _assert_separated_heads_have_dependent_child(rows, filers, result)
+    _assert_qualifying_children_stay_with_filing_parents(rows, result)

@@ -278,6 +278,18 @@ def _choose_pair_head(
     )
 
 
+def _single_tax_unit(person: _HouseholdPerson) -> _BaseTaxUnit:
+    return _BaseTaxUnit(
+        key=("single", person.line_no),
+        household_id=person.household_id,
+        head_index=person.index,
+        claimant_lines=(person.line_no,),
+        claimant_income=person.claimant_income,
+        total_money_income=person.total_money_income,
+        head_age=person.age,
+    )
+
+
 def _build_base_tax_units(
     people: list[_HouseholdPerson],
 ) -> tuple[dict[tuple, _BaseTaxUnit], dict[int, tuple], tuple | None]:
@@ -329,19 +341,11 @@ def _build_base_tax_units(
     for person in people:
         if person.index in paired_indices or not person.starts_base_unit:
             continue
-        key = ("single", person.line_no)
-        units[key] = _BaseTaxUnit(
-            key=key,
-            household_id=person.household_id,
-            head_index=person.index,
-            claimant_lines=(person.line_no,),
-            claimant_income=person.claimant_income,
-            total_money_income=person.total_money_income,
-            head_age=person.age,
-        )
-        base_unit_by_person[person.index] = key
+        unit = _single_tax_unit(person)
+        units[unit.key] = unit
+        base_unit_by_person[person.index] = unit.key
         if person.relationship_code in {code.value for code in REFERENCE_PERSON_CODES}:
-            reference_unit_key = key
+            reference_unit_key = unit.key
 
     return units, base_unit_by_person, reference_unit_key
 
@@ -543,10 +547,26 @@ def _determine_final_assignments_for_household_policyengine(
     person_by_index = {person.index: person for person in people}
     person_by_line = {person.line_no: person for person in people}
 
-    # Retain the youngest-first qualifying-child pass. A dependent student
-    # cannot subsequently claim a relative, even if they earn the most.
     claims: dict[tuple, tuple] = {}
     survivors = dict(base_units)
+
+    def _filing_parent_unit(person: _HouseholdPerson) -> tuple | None:
+        # Under IRC 152(c)(4), filing parents take priority over anyone
+        # who claims a dependent parent. Either spouse can be the parent.
+        if not person.parent_lines:
+            return None
+        candidates = (
+            key
+            for key, unit in survivors.items()
+            if unit.head_index != person.index
+            and any(line in person.parent_lines for line in unit.claimant_lines)
+        )
+        return max(
+            candidates, key=lambda k: _unit_income_score(k, survivors), default=None
+        )
+
+    # Retain the youngest-first qualifying-child pass. A dependent student
+    # cannot subsequently claim a relative, even if they earn the most.
     for person in sorted(people, key=lambda item: (item.age, item.line_no)):
         key = base_unit_by_person.get(person.index)
         if key is None or base_units[key].spouse_index is not None:
@@ -557,26 +577,32 @@ def _determine_final_assignments_for_household_policyengine(
             is_permanently_disabled=person.is_permanently_disabled,
         ):
             continue
-        parents = [
-            other
-            for other, unit in survivors.items()
-            if other != key
-            and any(i in person.parent_lines for i in unit.claimant_lines)
-        ]
-        if parents:
-            claims[key] = max(parents, key=lambda k: _unit_income_score(k, base_units))
+        parent = _filing_parent_unit(person)
+        if parent is not None:
+            claims[key] = parent
             del survivors[key]
 
     def _resolve_surviving_unit(key: tuple) -> tuple:
         while key in claims:
+            # The parent chosen for a qualifying child may later become a
+            # dependent. Check the other parent before following that chain.
+            if claims[key] in claims:
+                child = person_by_index[base_units[key].head_index]
+                parent = _filing_parent_unit(child)
+                if parent is not None:
+                    return parent
             key = claims[key]
         return key
 
-    if reference_unit_key is not None:
-        reference_unit_key = _resolve_surviving_unit(reference_unit_key)
-    claims.update(
-        _qualifying_relative_claims(people, survivors, reference_unit_key, year)
+    reference = (
+        _resolve_surviving_unit(reference_unit_key)
+        if reference_unit_key is not None
+        else None
     )
+    relative_claims = _qualifying_relative_claims(people, survivors, reference, year)
+    claims.update(relative_claims)
+    for key in relative_claims:
+        del survivors[key]
     if reference_unit_key is not None:
         reference_unit_key = _resolve_surviving_unit(reference_unit_key)
 
@@ -602,30 +628,36 @@ def _determine_final_assignments_for_household_policyengine(
         ]
         for parent in parents:
             _assign_minor(parent)
-        inherited = {
-            final_unit_key_by_person[p.index]
-            for p in parents
-            if roles_by_person[p.index] == DEPENDENT
-        }
-        candidates = inherited or {
-            final_unit_key_by_person[p.index]
-            for p in parents
-            if p.index in base_unit_by_person
-        }
-        if candidates:
-            claimant = max(candidates, key=lambda k: _unit_income_score(k, base_units))
-        elif reference_unit_key is not None and (
-            (not person.parent_lines and person.age < 15)
-            or (
-                (not parents or person.age < 15)
-                and reference_relationship_allows_qualifying_relative(
-                    person.relationship_code
+        claimant = _filing_parent_unit(person)
+        if claimant is None:
+            inherited = (
+                final_unit_key_by_person[p.index]
+                for p in parents
+                if roles_by_person[p.index] == DEPENDENT
+            )
+            claimant = max(
+                inherited, key=lambda k: _unit_income_score(k, survivors), default=None
+            )
+        if (
+            claimant is None
+            and reference_unit_key is not None
+            and (
+                (not person.parent_lines and person.age < 15)
+                or (
+                    (not parents or person.age < 15)
+                    and reference_relationship_allows_qualifying_relative(
+                        person.relationship_code
+                    )
+                    and person.gross_income < dependent_gross_income_limit(year)
                 )
-                and person.gross_income < dependent_gross_income_limit(year)
             )
         ):
             claimant = reference_unit_key
-        else:
+        if claimant is None:
+            # An independent teen can be a filing parent without having
+            # started a base unit.
+            unit = _single_tax_unit(person)
+            survivors[unit.key] = unit
             return
         final_unit_key_by_person[person.index] = claimant
         roles_by_person[person.index] = DEPENDENT

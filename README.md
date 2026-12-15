@@ -101,8 +101,10 @@ partition = construct_tax_partition(person, year=2024)  # UnitPartition(unit_typ
   qualifying-child claims for adults. A remaining unit can claim an adult
   relative, including a parent, whose gross income is below the year's limit
   and for whom it provides more than half of support. Married relatives move
-  together only if both meet those tests for the same claimant. Dependents
-  follow their claimed parent. Related minors without a parent in the
+  together only if both meet those tests for the same claimant. Qualifying
+  children stay with a parent who heads a tax unit or files jointly. If
+  neither parent files, children can follow a dependent parent into the
+  unit that claims that parent. Related minors without a parent in the
   household can join the reference person's unit through age 17, subject
   to the gross income limit at ages 15–17.
 - **`"census_documented"`** (`microunit.CENSUS_DOCUMENTED_MODE`) follows the
