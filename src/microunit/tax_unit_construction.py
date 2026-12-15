@@ -50,6 +50,7 @@ DISABILITY_FLAGS = (
 _GROSS_INCOME_COLUMN = "_tax_unit_gross_income"
 _CLAIMANT_INCOME_COLUMN = "_tax_unit_claimant_income"
 _TOTAL_MONEY_INCOME_COLUMN = "_tax_unit_total_money_income"
+_OWN_SUPPORT_INCOME_COLUMN = "_tax_unit_own_support_income"
 _HAS_DISABILITY_COLUMN = "_tax_unit_has_disability"
 _IS_FULL_TIME_STUDENT_COLUMN = "_tax_unit_is_full_time_student"
 
@@ -67,6 +68,7 @@ class _HouseholdPerson:
     gross_income: float
     claimant_income: float
     total_money_income: float
+    own_support_income: float
     is_full_time_student: bool
     is_permanently_disabled: bool
 
@@ -156,6 +158,20 @@ def _estimate_claimant_income(person: pd.DataFrame) -> np.ndarray:
     return estimate_dependent_gross_income(person) + _positive_series(person, "SS_VAL")
 
 
+def _own_support_income(
+    person: pd.DataFrame, total_money_income: np.ndarray
+) -> np.ndarray:
+    if "PTOTVAL" not in person:
+        # The fallback total already excludes SSI and public assistance.
+        return total_money_income
+    return np.maximum(
+        total_money_income
+        - _positive_series(person, "SSI_VAL")
+        - _positive_series(person, "PAW_VAL"),
+        0,
+    )
+
+
 def _has_disability(person: pd.DataFrame) -> np.ndarray:
     has_disability = np.zeros(len(person), dtype=bool)
     for flag in DISABILITY_FLAGS:
@@ -180,11 +196,13 @@ def _precompute_tax_unit_inputs(person: pd.DataFrame) -> pd.DataFrame:
     gross_income = estimate_dependent_gross_income(person)
     person[_GROSS_INCOME_COLUMN] = gross_income
     person[_CLAIMANT_INCOME_COLUMN] = gross_income + _positive_series(person, "SS_VAL")
-    person[_TOTAL_MONEY_INCOME_COLUMN] = (
+    total_money_income = (
         _numeric_array(person, "PTOTVAL")
         if "PTOTVAL" in person
         else person[_CLAIMANT_INCOME_COLUMN].to_numpy(dtype=float, copy=False)
     )
+    person[_TOTAL_MONEY_INCOME_COLUMN] = total_money_income
+    person[_OWN_SUPPORT_INCOME_COLUMN] = _own_support_income(person, total_money_income)
     person[_HAS_DISABILITY_COLUMN] = _has_disability(person)
     person[_IS_FULL_TIME_STUDENT_COLUMN] = _is_full_time_student(person)
     return person
@@ -210,6 +228,11 @@ def _prepare_household_people(
         else _numeric_array(household, "PTOTVAL")
         if "PTOTVAL" in household
         else claimant_income.copy()
+    )
+    own_support_income = (
+        household[_OWN_SUPPORT_INCOME_COLUMN].to_numpy(dtype=float, copy=False)
+        if _OWN_SUPPORT_INCOME_COLUMN in household
+        else _own_support_income(household, total_money_income)
     )
     has_disability = (
         household[_HAS_DISABILITY_COLUMN].to_numpy(dtype=bool, copy=False)
@@ -250,6 +273,7 @@ def _prepare_household_people(
                 gross_income=float(gross_income[row_number]),
                 claimant_income=float(claimant_income[row_number]),
                 total_money_income=float(total_money_income[row_number]),
+                own_support_income=float(own_support_income[row_number]),
                 is_full_time_student=bool(is_full_time_student[row_number]),
                 is_permanently_disabled=bool(has_disability[row_number]),
             )
@@ -614,10 +638,16 @@ def _determine_final_assignments_for_household_policyengine(
             return False
         if support_inputs is None:
             support_inputs = _family_support_inputs(people, base_units)
-        income, families = support_inputs
+        _, families = support_inputs
         total, size = families[person.line_no]
-        # IRC 152(c)(1)(D) permits exactly half of the equal share.
-        return 2 * size * income[person.line_no] <= total
+        # IRC 152(c)(1)(D) allows a child to provide up to half their support.
+        # IRS Pub. 501 (2025), "Support Test (To Be a Qualifying Relative)",
+        # generally attributes welfare to the state and Social Security used
+        # for the child's own support to the child. TANF spent on another
+        # person counts as support from the taxpayer who spends it. Pub. 501
+        # does not name SSI. We infer that this needs-based benefit is state
+        # support too. Both SSI and public assistance stay in the family total.
+        return 2 * size * person.own_support_income <= total
 
     reference_children = []
     if reference is not None:
@@ -628,8 +658,6 @@ def _determine_final_assignments_for_household_policyengine(
             if reference_relationship_allows_qualifying_child(
                 head.relationship_code
             ) and _qualifies_without_resident_parent(head):
-                # A single filer with at most Y/(2n) cannot supply the
-                # majority of family income needed to support a relative.
                 claims[key] = reference
                 reference_children.append(key)
                 del survivors[key]

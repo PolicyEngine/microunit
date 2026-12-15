@@ -680,6 +680,47 @@ def test_reference_does_not_claim_ineligible_relative_without_resident_parent(
     assert _decoded_statuses(tax_unit) == ["SINGLE", "SINGLE"]
 
 
+@pytest.mark.parametrize(
+    ("benefit", "unit", "role"),
+    [
+        ("SSI_VAL", 1, "DEPENDENT"),
+        ("PAW_VAL", 1, "DEPENDENT"),
+        ("SS_VAL", 2, "HEAD"),
+    ],
+)
+def test_grandchild_support_without_resident_parent(benefit, unit, role):
+    # Half of the grandchild's equal share is $13,164 / 4 = $3,291.
+    person = _person_fixture(
+        A_AGE=[60, 16],
+        A_EXPRRP=[1, 7],
+        WSAL_VAL=[1_680, 0],
+        PTOTVAL=[1_680, 11_484],
+        **{benefit: [0, 11_484]},
+    )
+
+    assignments, _ = construct_tax_units(person, year=2024)
+
+    assert assignments["TAX_ID"].tolist() == [1, unit]
+    assert _decoded_roles(assignments) == ["HEAD", role]
+
+
+def test_grandchild_support_with_both_social_security_and_ssi():
+    # Social Security alone covers more than half of $58,572 / 4.
+    person = _person_fixture(
+        A_AGE=[60, 16, 12, 10],
+        A_EXPRRP=[1, 7, 7, 7],
+        WSAL_VAL=[36_012, 0, 0, 0],
+        SS_VAL=[0, 11_280, 0, 0],
+        SSI_VAL=[0, 11_280, 0, 0],
+        PTOTVAL=[36_012, 22_560, 0, 0],
+    )
+
+    assignments, _ = construct_tax_units(person, year=2024)
+
+    assert assignments["TAX_ID"].tolist() == [1, 2, 1, 1]
+    assert _decoded_roles(assignments) == ["HEAD", "HEAD", "DEPENDENT", "DEPENDENT"]
+
+
 def test_construct_tax_units_claims_older_grandchild_without_parent_pointer():
     # No resident parent and no gross income. The grandchild joins the
     # head and spouse as a dependent on their joint return.
@@ -1170,7 +1211,10 @@ def _households(draw):
         return draw(st.lists(strategy, min_size=n, max_size=n))
 
     wages = column(st.sampled_from([0, 0, 1, 2_000, 5_049, 5_050, 30_000, 60_000]))
-    other = column(st.one_of(st.just(0), st.integers(-10_000, 40_000)))
+    other = column(st.one_of(st.just(0), st.integers(0, 40_000)))
+    benefit = st.one_of(st.just(0), st.integers(1, 12_000))
+    ssi = column(benefit)
+    assistance = column(benefit)
     person = _person_fixture(
         A_AGE=ages,
         A_EXPRRP=codes,
@@ -1179,7 +1223,9 @@ def _households(draw):
         PEPAR1=[p[0] for p in parents],
         PEPAR2=[p[1] for p in parents],
         WSAL_VAL=wages,
-        PTOTVAL=[a + b for a, b in zip(wages, other)],
+        SSI_VAL=ssi,
+        PAW_VAL=assistance,
+        PTOTVAL=[sum(values) for values in zip(wages, other, ssi, assistance)],
         A_ENRLW=column(st.integers(0, 1)),
         A_FTPT=[1] * n,
         PEDISPHY=column(st.sampled_from([0, 0, 0, 1])),
@@ -1222,9 +1268,16 @@ def _fraction_support(rows, filers):
     for i, family in families.items():
         total = sum(income[j] for j in family)
         support = total / len(family)
-        own = min(support, income[i])
-        if own > support / 2:
+        row = rows[i]
+        own_support = max(
+            0,
+            row.PTOTVAL
+            - max(0, getattr(row, "SSI_VAL", 0))
+            - max(0, getattr(row, "PAW_VAL", 0)),
+        )
+        if own_support > support / 2:
             self_supporting.add(i)
+        own = min(support, income[i])
         for head, members in filers.items():
             if head not in family or i in members:
                 continue

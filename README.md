@@ -108,9 +108,11 @@ partition = construct_tax_partition(person, year=2024)  # UnitPartition(unit_typ
   reference person's children, grandchildren, siblings and foster children
   join that person's unit regardless of gross income if they meet the
   qualifying-child age test, have no spouse present and provide at most
-  half of their own support. Other related minors without a parent
-  in the household can join through age 17, subject to the gross income
-  limit at ages 15–17.
+  half of their own support. For this test, SSI and public assistance
+  count as government support and are excluded from the child's own
+  contribution. Both remain in family income. Other related minors without
+  a parent in the household can join through age 17, subject to the gross
+  income limit at ages 15–17.
 - **`"census_documented"`** (`microunit.CENSUS_DOCUMENTED_MODE`) follows the
   published Census tax-model flow and skips the adult qualifying-relative test.
 
@@ -132,7 +134,8 @@ Required CPS columns (raises `KeyError` if missing): `PH_SEQ`, `A_LINENO`,
 
 Optional evidence columns (used when present, safely defaulted otherwise):
 income components (`WSAL_VAL`, `SEMP_VAL`, `FRSE_VAL`, `INT_VAL`, `DIV_VAL`,
-`RNT_VAL`, `CAP_VAL`, `UC_VAL`, `OI_VAL`, `ANN_VAL`, `PNSN_VAL`, `SS_VAL`),
+`RNT_VAL`, `CAP_VAL`, `UC_VAL`, `OI_VAL`, `ANN_VAL`, `PNSN_VAL`, `SS_VAL`,
+`SSI_VAL`, `PAW_VAL`),
 total money income (`PTOTVAL`), enrollment (`A_ENRLW`, `A_FTPT`, `A_HSCOL`),
 and disability flags (`PEDISDRS`, `PEDISEAR`, `PEDISEYE`, `PEDISOUT`,
 `PEDISPHY`, `PEDISREM`). Relationship codes follow the CPS ASEC `A_EXPRRP`
