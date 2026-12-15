@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 from microunit.rule_helpers import (
+    REFERENCE_OWN_OR_FOSTER_CHILD_CODES,
     REFERENCE_PERSON_CODES,
     dependent_gross_income_limit,
     qualifying_child_age_test,
@@ -671,6 +672,23 @@ def _determine_final_assignments_for_household_policyengine(
             filing_status_by_unit[unit_key] = "JOINT"
             continue
 
+        if head.marital_status == 6:
+            # IRC 7703(b) requires a dependent child under 152(f)(1), regardless of age.
+            head_is_reference = head.relationship_code in REFERENCE_PERSON_CODES
+            has_dependent_child = any(
+                not claimant_lines.isdisjoint(person.parent_lines)
+                or (
+                    head_is_reference
+                    and person.relationship_code in REFERENCE_OWN_OR_FOSTER_CHILD_CODES
+                )
+                for person in members
+                if roles[person.index] == DEPENDENT
+            )
+            filing_status_by_unit[unit_key] = (
+                "HEAD_OF_HOUSEHOLD" if has_dependent_child else "SEPARATE"
+            )
+            continue
+
         has_qualifying_child = any(
             roles[person.index] == DEPENDENT
             and (
@@ -698,12 +716,8 @@ def _determine_final_assignments_for_household_policyengine(
 
         if head.marital_status == 4 and has_qualifying_child:
             filing_status_by_unit[unit_key] = "SURVIVING_SPOUSE"
-        elif has_head_of_household_person and head.marital_status != 6:
+        elif has_head_of_household_person:
             filing_status_by_unit[unit_key] = "HEAD_OF_HOUSEHOLD"
-        elif has_head_of_household_person and head.marital_status == 6:
-            filing_status_by_unit[unit_key] = "HEAD_OF_HOUSEHOLD"
-        elif head.marital_status == 6:
-            filing_status_by_unit[unit_key] = "SEPARATE"
         else:
             filing_status_by_unit[unit_key] = "SINGLE"
 

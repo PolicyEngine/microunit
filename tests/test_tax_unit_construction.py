@@ -183,6 +183,100 @@ def test_construct_tax_units_assigns_child_to_higher_income_separated_parent():
     assert sorted(_decoded_statuses(tax_unit)) == ["HEAD_OF_HOUSEHOLD", "SEPARATE"]
 
 
+@pytest.mark.parametrize(
+    ("marital_status", "expected"),
+    [
+        # The head pays all $30,000 of the parent's support. A separated
+        # head still files separately because the parent isn't their child.
+        pytest.param(6, "SEPARATE", id="separated"),
+        # A divorced head can file as HOH with just the dependent parent.
+        pytest.param(5, "HEAD_OF_HOUSEHOLD", id="divorced"),
+    ],
+)
+def test_filing_status_with_dependent_parent(marital_status, expected):
+    person = _person_fixture(
+        A_AGE=[50, 80],
+        A_MARITL=[marital_status, 7],
+        A_EXPRRP=[1, 8],
+        PEPAR1=[2, -1],
+        WSAL_VAL=[60_000, 0],
+        PTOTVAL=[60_000, 0],
+    )
+
+    assignments, tax_unit = construct_tax_units(person, year=2024)
+
+    assert assignments["TAX_ID"].tolist() == [1, 1]
+    assert _decoded_roles(assignments) == ["HEAD", "DEPENDENT"]
+    assert _decoded_statuses(tax_unit) == [expected]
+
+
+def test_separated_head_with_dependent_adult_child_by_pointer():
+    # The separated parent pays all $30,000 of the 26-year-old's support.
+    # PEPAR2 identifies the dependent as their child, so they file as HOH.
+    person = _person_fixture(
+        A_AGE=[26, 55],
+        A_MARITL=[7, 6],
+        A_EXPRRP=[1, 8],
+        PEPAR2=[2, -1],
+        WSAL_VAL=[0, 60_000],
+        PTOTVAL=[0, 60_000],
+    )
+
+    assignments, tax_unit = construct_tax_units(person, year=2024)
+
+    assert assignments["TAX_ID"].tolist() == [1, 1]
+    assert _decoded_roles(assignments) == ["DEPENDENT", "HEAD"]
+    assert _decoded_statuses(tax_unit) == ["HEAD_OF_HOUSEHOLD"]
+
+
+@pytest.mark.parametrize(
+    ("relationship", "expected"),
+    [
+        # The 10-year-old grandchild is a dependent, but code 7 alone
+        # leaves the separated grandparent filing separately.
+        pytest.param(7, "SEPARATE", id="grandchild"),
+        # Code 5 identifies the reference person's own child, so the
+        # separated head can file as HOH without a parent pointer.
+        pytest.param(5, "HEAD_OF_HOUSEHOLD", id="own-child"),
+        # Code 11 also establishes a child relationship for HOH.
+        pytest.param(11, "HEAD_OF_HOUSEHOLD", id="foster-child"),
+    ],
+)
+def test_separated_reference_person_without_parent_pointer(relationship, expected):
+    person = _person_fixture(
+        A_AGE=[55, 10],
+        A_MARITL=[6, 7],
+        A_EXPRRP=[1, relationship],
+        WSAL_VAL=[60_000, 0],
+        PTOTVAL=[60_000, 0],
+    )
+
+    assignments, tax_unit = construct_tax_units(person, year=2024)
+
+    assert assignments["TAX_ID"].tolist() == [1, 1]
+    assert _decoded_roles(assignments) == ["HEAD", "DEPENDENT"]
+    assert _decoded_statuses(tax_unit) == [expected]
+
+
+def test_separated_head_claiming_reference_person_and_their_child():
+    # The head pays all $20,000 per person. Code 5 describes the younger
+    # sibling's relationship to the reference person, so the head files separately.
+    person = _person_fixture(
+        A_AGE=[55, 32, 12],
+        A_MARITL=[7, 6, 7],
+        A_EXPRRP=[1, 5, 5],
+        PEPAR1=[-1, 1, -1],
+        WSAL_VAL=[0, 60_000, 0],
+        PTOTVAL=[0, 60_000, 0],
+    )
+
+    assignments, tax_unit = construct_tax_units(person, year=2024)
+
+    assert assignments["TAX_ID"].tolist() == [1, 1, 1]
+    assert _decoded_roles(assignments) == ["DEPENDENT", "HEAD", "DEPENDENT"]
+    assert _decoded_statuses(tax_unit) == ["SEPARATE"]
+
+
 def test_construct_tax_units_can_roll_child_of_claimed_adult_up_to_grandparent():
     person = _person_fixture(
         A_AGE=[70, 22, 4],
@@ -977,6 +1071,19 @@ def _by_line(person):
     return result
 
 
+def _assert_separated_heads_have_dependent_child(rows, filers, result):
+    for head, row in rows.items():
+        _, role, _, status = result[head]
+        if role != "HEAD" or row.A_MARITL != 6 or status != "HEAD_OF_HOUSEHOLD":
+            continue
+        assert any(
+            {dependent.PEPAR1, dependent.PEPAR2} & filers[head]
+            or (row.A_EXPRRP in {1, 2} and dependent.A_EXPRRP in {5, 11})
+            for line, dependent in rows.items()
+            if result[line][:2] == (head, "DEPENDENT")
+        )
+
+
 def _assert_census_documented(person, rows, filers):
     # The generated reference person is always an adult on line 1. Census
     # starts all base filers, then assigns minors by parent income or age.
@@ -1054,3 +1161,4 @@ def test_construct_tax_units_household_properties(household):
     _assert_census_documented(person, rows, filers)
     _assert_adult_claims(rows, filers, result)
     assert _by_line(person.iloc[[i - 1 for i in row_order]]) == result
+    _assert_separated_heads_have_dependent_child(rows, filers, result)

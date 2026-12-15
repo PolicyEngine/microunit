@@ -63,6 +63,14 @@ REFERENCE_SPOUSE_CODES = frozenset(
     }
 )
 
+# Census CPS Subject Definitions include stepchildren and adopted children in "own children".
+REFERENCE_OWN_OR_FOSTER_CHILD_CODES = frozenset(
+    {
+        CPSRelationshipCode.OWN_CHILD,
+        CPSRelationshipCode.FOSTER_CHILD,
+    }
+)
+
 REFERENCE_QUALIFYING_CHILD_CODES = frozenset(
     {
         CPSRelationshipCode.OWN_CHILD,
