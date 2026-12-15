@@ -389,11 +389,30 @@ def test_filing_parent_as_spouse_claims_child_before_grandparent():
 
 
 def test_filing_teen_parent_precedes_reference_unit():
-    # The 17-year-old earns above the gross income limit and heads a unit.
-    # The baby makes that parent HOH even though the grandparent is the reference.
+    # The teen pays $6,000 of a $66,000 / 3 = $22,000 share, under half.
+    # The grandparent claims the teen as a qualifying child, and the baby
+    # follows the dependent teen into the same head-of-household unit.
     person = _person_fixture(
         A_AGE=[40, 0, 17],
         A_EXPRRP=[1, 7, 5],
+        PEPAR1=[-1, 3, -1],
+        WSAL_VAL=[60_000, 0, 6_000],
+        PTOTVAL=[60_000, 0, 6_000],
+    )
+
+    assignments, tax_unit = construct_tax_units(person, year=2024)
+
+    assert assignments["TAX_ID"].tolist() == [1, 1, 1]
+    assert _decoded_roles(assignments) == ["HEAD", "DEPENDENT", "DEPENDENT"]
+    assert _decoded_statuses(tax_unit) == ["HEAD_OF_HOUSEHOLD"]
+
+
+def test_filing_teen_parent_as_other_relative_precedes_reference_unit():
+    # The teen still pays only $6,000 of $22,000, but code 10 requires
+    # gross income below $5,050. The teen files as HOH with the baby.
+    person = _person_fixture(
+        A_AGE=[40, 0, 17],
+        A_EXPRRP=[1, 7, 10],
         PEPAR1=[-1, 3, -1],
         WSAL_VAL=[60_000, 0, 6_000],
         PTOTVAL=[60_000, 0, 6_000],
@@ -595,6 +614,70 @@ def test_construct_tax_units_claims_adult_child_and_their_children():
     assert assignments["TAX_ID"].tolist() == [1, 1, 1]
     assert _decoded_roles(assignments) == ["HEAD", "DEPENDENT", "DEPENDENT"]
     assert _decoded_statuses(tax_unit) == ["HEAD_OF_HOUSEHOLD"]
+
+
+@pytest.mark.parametrize(
+    ("age", "relationship", "student", "income"),
+    [
+        # At 17 the grandchild pays $8,000 of $68,000 / 2 = $34,000,
+        # under half, so the grandparent claims them and files as HOH.
+        pytest.param(17, 7, 0, [60_000, 8_000], id="minor-grandchild"),
+        # At 18 the same $8,000 is below $17,000. The grandchild's
+        # initial single unit therefore joins the grandparent's HOH unit.
+        pytest.param(18, 7, 0, [60_000, 8_000], id="adult-grandchild"),
+        # The full-time student is under 24 and pays $9,000 of $29,500
+        # ($59,000 / 2), under half, so the sibling claims them as HOH.
+        pytest.param(20, 9, 1, [50_000, 9_000], id="student-sibling"),
+        # 2 * 2 * $8,000 = $32,000. Exactly half counts, so the
+        # grandparent claims the grandchild and files as HOH.
+        pytest.param(18, 7, 0, [24_000, 8_000], id="exact-half"),
+    ],
+)
+def test_reference_claims_qualifying_child_without_resident_parent(
+    age, relationship, student, income
+):
+    person = _person_fixture(
+        A_AGE=[60, age],
+        A_EXPRRP=[1, relationship],
+        A_ENRLW=[0, student],
+        A_FTPT=[0, student],
+        WSAL_VAL=income,
+        PTOTVAL=income,
+    )
+
+    assignments, tax_unit = construct_tax_units(person, year=2024)
+
+    assert assignments["TAX_ID"].tolist() == [1, 1]
+    assert _decoded_roles(assignments) == ["HEAD", "DEPENDENT"]
+    assert _decoded_statuses(tax_unit) == ["HEAD_OF_HOUSEHOLD"]
+
+
+@pytest.mark.parametrize(
+    ("age", "relationship", "income"),
+    [
+        # The grandchild's $40,000 covers the full $70,000 / 2 = $35,000
+        # share, so the grandchild and grandparent each file alone.
+        pytest.param(18, 7, [30_000, 40_000], id="self-supporting-grandchild"),
+        # $6,000 is under half of $66,000 / 2 = $33,000, but code 10
+        # still requires gross income below $5,050. Both file alone.
+        pytest.param(17, 10, [60_000, 6_000], id="other-relative"),
+    ],
+)
+def test_reference_does_not_claim_ineligible_relative_without_resident_parent(
+    age, relationship, income
+):
+    person = _person_fixture(
+        A_AGE=[60, age],
+        A_EXPRRP=[1, relationship],
+        WSAL_VAL=income,
+        PTOTVAL=income,
+    )
+
+    assignments, tax_unit = construct_tax_units(person, year=2024)
+
+    assert assignments["TAX_ID"].tolist() == [1, 2]
+    assert _decoded_roles(assignments) == ["HEAD", "HEAD"]
+    assert _decoded_statuses(tax_unit) == ["SINGLE", "SINGLE"]
 
 
 def test_construct_tax_units_claims_older_grandchild_without_parent_pointer():
@@ -893,20 +976,29 @@ def test_construct_tax_units_claimed_student_cannot_claim_a_relative():
     assert _decoded_statuses(tax_unit) == ["HEAD_OF_HOUSEHOLD", "SINGLE"]
 
 
-def test_construct_tax_units_limits_older_minor_fallback_to_low_income_relatives():
-    # The 17-year-old without a resident parent joins the HOH as a dependent
-    # even with no support. The high-income grandchild and unrelated teen file alone.
+def test_construct_tax_units_older_minor_fallback_by_relationship():
+    # _family_support_inputs connects lines 1–4, excluding the unrelated teen.
+    # Family income is $60,000 + 2 × $5,050 = $70,100, or $17,525 each for four.
+    # Line 3 pays $5,050, below half ($8,762.50). Line 4 hits the income limit.
+    income = [60_000, 0, 5_050, 5_050, 0]
     person = _person_fixture(
-        A_AGE=[60, 17, 16, 15],
-        A_EXPRRP=[1, 7, 7, 14],
-        PEPAR1=[-1, 99, -1, -1],
-        WSAL_VAL=[0, 0, 5_050, 0],
+        A_AGE=[60, 17, 16, 16, 15],
+        A_EXPRRP=[1, 7, 7, 10, 14],
+        PEPAR1=[-1, 99, -1, -1, -1],
+        WSAL_VAL=income,
+        PTOTVAL=income,
     )
 
     assignments, tax_unit = construct_tax_units(person, year=2024)
 
-    assert assignments["TAX_ID"].tolist() == [1, 1, 2, 3]
-    assert _decoded_roles(assignments) == ["HEAD", "DEPENDENT", "HEAD", "HEAD"]
+    assert assignments["TAX_ID"].tolist() == [1, 1, 1, 2, 3]
+    assert _decoded_roles(assignments) == [
+        "HEAD",
+        "DEPENDENT",
+        "DEPENDENT",
+        "HEAD",
+        "HEAD",
+    ]
     assert _decoded_statuses(tax_unit) == ["HEAD_OF_HOUSEHOLD", "SINGLE", "SINGLE"]
 
 
@@ -1126,10 +1218,13 @@ def _fraction_support(rows, filers):
             income[i] = income[row.A_SPOUSE] = half
 
     supported = set()
+    self_supporting = set()
     for i, family in families.items():
         total = sum(income[j] for j in family)
         support = total / len(family)
         own = min(support, income[i])
+        if own > support / 2:
+            self_supporting.add(i)
         for head, members in filers.items():
             if head not in family or i in members:
                 continue
@@ -1151,11 +1246,29 @@ def _fraction_support(rows, filers):
                 # (s - own) / (Y - y) <= s / Y, so paid > s/2 requires U > Y/2.
                 assert 2 * unit > total
                 supported.add((head, i))
-    return supported
+    return supported, self_supporting
+
+
+def _assert_reference_child_claims(rows, result, self_supporting):
+    # Line 1 always starts a unit. Follow it to the surviving head.
+    reference = result[1][0]
+    children = {
+        i
+        for i, row in rows.items()
+        if row.A_EXPRRP in {5, 7, 9, 11}
+        and (row.PEDISPHY or row.A_AGE < (24 if row.A_ENRLW else 19))
+        and not {row.PEPAR1, row.PEPAR2} & rows.keys()
+        and not row.A_SPOUSE
+        and i not in self_supporting
+        and i != reference
+    }
+    for i in children:
+        assert result[i][:2] == (reference, "DEPENDENT")
+    return children
 
 
 def _assert_adult_claims(rows, filers, result):
-    supported = _fraction_support(rows, filers)
+    supported, self_supporting = _fraction_support(rows, filers)
     # Settle the old adult qualifying-child test independently, youngest first.
     survivors = set(filers)
     child_claims = {}
@@ -1180,8 +1293,20 @@ def _assert_adult_claims(rows, filers, result):
 
     for i, parent in child_claims.items():
         assert result[i][1] == "DEPENDENT"
-        assert result[i][0] == result[parent][0]
+        expected_head = result[parent][0]
+        if result[parent][1] == "DEPENDENT":
+            # The initial winner was claimed later. A parent who still files
+            # takes priority over the unit that claimed the first parent.
+            for p in (rows[i].PEPAR1, rows[i].PEPAR2):
+                if p in result and result[p][1] in {"HEAD", "SPOUSE"}:
+                    expected_head = result[p][0]
+                    break
+        assert result[i][0] == expected_head
 
+    # Check minors and base filers alike. Only the remaining base filers
+    # participate in the relative pass.
+    reference_children = _assert_reference_child_claims(rows, result, self_supporting)
+    survivors.difference_update(reference_children)
     for i in survivors:
         members = filers[i]
         claimant = result[i][0]
@@ -1236,6 +1361,68 @@ def _by_line(person):
     return result
 
 
+@pytest.mark.parametrize(
+    ("overrides", "income", "expected_heads"),
+    [
+        # Line 2's joint unit wins on income, then line 5 claims the couple.
+        # Line 6 stays with parent 1.
+        pytest.param(
+            dict(
+                A_AGE=[46, 42, 18, 18, 60, 18],
+                A_MARITL=[7, 1, 1, 1, 1, 7],
+                A_SPOUSE=[0, 4, 5, 2, 3, 0],
+                PEPAR1=[-1, 5, -1, -1, -1, 1],
+                PEPAR2=[-1, -1, -1, -1, -1, 2],
+            ),
+            [0, 0, 2_000, 1, 0, 0],
+            [1, 5, 5, 5, 5, 1],
+            id="married-parent-claimed",
+        ),
+        # Line 4 wins the age tie-break, then line 7 claims that parent.
+        # Line 6 stays with parent 1.
+        pytest.param(
+            dict(
+                A_AGE=[33, 0, 0, 42, 60, 18, 21],
+                PEPAR1=[-1, -1, -1, -1, -1, 1, 4],
+                PEPAR2=[-1, -1, -1, -1, -1, 4, -1],
+            ),
+            [0, 0, 0, 0, 0, 0, 1],
+            [1, 1, 1, 7, 5, 1, 7],
+            id="parent-claimed-as-relative",
+        ),
+        # Line 6 wins on income, then qualifies as line 1's disabled child.
+        # Line 2 stays with parent 4.
+        pytest.param(
+            dict(
+                A_AGE=[57, 17, 0, 60, 60, 42],
+                A_MARITL=[7, 5, 7, 7, 7, 7],
+                PEPAR1=[-1, 4, -1, -1, -1, 1],
+                PEPAR2=[-1, 6, -1, -1, -1, -1],
+                PEDISPHY=[0, 0, 0, 0, 0, 1],
+            ),
+            [0, 0, 0, 0, 0, 1],
+            [1, 4, 1, 4, 5, 1],
+            id="parent-claimed-as-child",
+        ),
+    ],
+)
+def test_child_stays_with_filing_parent_when_first_choice_is_claimed(
+    overrides, income, expected_heads
+):
+    person = _person_fixture(
+        A_EXPRRP=[1] + [5] * (len(income) - 1),
+        A_FTPT=[1] * len(income),
+        WSAL_VAL=income,
+        PTOTVAL=income,
+        **overrides,
+    )
+    rows = {row.A_LINENO: row for row in person.itertuples()}
+    result = _by_line(person)
+
+    assert [result[i][0] for i in rows] == expected_heads
+    _assert_adult_claims(rows, _base_filers(rows), result)
+
+
 def _assert_qualifying_children_stay_with_filing_parents(rows, result):
     filing_units = {
         line: head
@@ -1245,6 +1432,9 @@ def _assert_qualifying_children_stay_with_filing_parents(rows, result):
     for line, row in rows.items():
         head, role, _, _ = result[line]
         if role != "DEPENDENT":
+            continue
+        # Under _qualifying_relative_claims, married relatives move together.
+        if row.A_SPOUSE and result[row.A_SPOUSE][:2] == (head, "DEPENDENT"):
             continue
         student = row.A_ENRLW == 1 and (row.A_FTPT == 1 or row.A_HSCOL in {1, 2})
         disabled = 1 in (

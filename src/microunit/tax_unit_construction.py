@@ -599,12 +599,52 @@ def _determine_final_assignments_for_household_policyengine(
         if reference_unit_key is not None
         else None
     )
+
+    support_inputs = None
+
+    def _qualifies_without_resident_parent(person: _HouseholdPerson) -> bool:
+        nonlocal support_inputs
+        if any(line in person_by_line for line in person.parent_lines):
+            return False
+        if not qualifying_child_age_test(
+            age=person.age,
+            is_full_time_student=person.is_full_time_student,
+            is_permanently_disabled=person.is_permanently_disabled,
+        ):
+            return False
+        if support_inputs is None:
+            support_inputs = _family_support_inputs(people, base_units)
+        income, families = support_inputs
+        total, size = families[person.line_no]
+        # IRC 152(c)(1)(D) permits exactly half of the equal share.
+        return 2 * size * income[person.line_no] <= total
+
+    reference_children = []
+    if reference is not None:
+        for key, unit in list(survivors.items()):
+            if key == reference or unit.spouse_index is not None:
+                continue
+            head = person_by_index[unit.head_index]
+            if reference_relationship_allows_qualifying_child(
+                head.relationship_code
+            ) and _qualifies_without_resident_parent(head):
+                # A single filer with at most Y/(2n) cannot supply the
+                # majority of family income needed to support a relative.
+                claims[key] = reference
+                reference_children.append(key)
+                del survivors[key]
+
     relative_claims = _qualifying_relative_claims(people, survivors, reference, year)
     claims.update(relative_claims)
     for key in relative_claims:
         del survivors[key]
     if reference_unit_key is not None:
         reference_unit_key = _resolve_surviving_unit(reference_unit_key)
+        # A newly dependent parent can redirect the reference person to
+        # their other filing parent. Keep the children with that final unit.
+        if reference_unit_key != reference:
+            for key in reference_children:
+                claims[key] = reference_unit_key
 
     final_unit_key_by_person: dict[int, tuple] = {}
     roles_by_person: dict[int, str] = {}
@@ -638,21 +678,18 @@ def _determine_final_assignments_for_household_policyengine(
             claimant = max(
                 inherited, key=lambda k: _unit_income_score(k, survivors), default=None
             )
-        if (
-            claimant is None
-            and reference_unit_key is not None
-            and (
-                (not person.parent_lines and person.age < 15)
-                or (
-                    (not parents or person.age < 15)
-                    and reference_relationship_allows_qualifying_relative(
-                        person.relationship_code
-                    )
-                    and person.gross_income < dependent_gross_income_limit(year)
+        if claimant is None and reference_unit_key is not None:
+            if reference_relationship_allows_qualifying_child(person.relationship_code):
+                if _qualifies_without_resident_parent(person):
+                    claimant = reference_unit_key
+            elif (not person.parent_lines and person.age < 15) or (
+                (not parents or person.age < 15)
+                and reference_relationship_allows_qualifying_relative(
+                    person.relationship_code
                 )
-            )
-        ):
-            claimant = reference_unit_key
+                and person.gross_income < dependent_gross_income_limit(year)
+            ):
+                claimant = reference_unit_key
         if claimant is None:
             # An independent teen can be a filing parent without having
             # started a base unit.
