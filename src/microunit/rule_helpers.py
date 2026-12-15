@@ -7,6 +7,11 @@ relatives, and the qualifying-relative gross income limit (the personal- and
 dependent-exemption amount under IRC 151(d), used by the IRC 152(d)(1)(B)
 gross income test).
 
+The default PolicyEngine mode also uses parent pointers in both directions
+to identify adult relatives. Tax-unit construction estimates support by
+sharing pooled family money income equally and tests each spouse separately.
+It excludes unrelated adults and IRC 152(d)(3) multiple-support agreements.
+
 The CPS relationship codes mirror the Census ``A_EXPRRP`` recode used in the
 ASEC. Consumers that start from a different relationship coding (for example
 ACS ``RELSHIPP``) are expected to map onto these codes before calling
@@ -111,6 +116,7 @@ def reference_relationship_allows_qualifying_child(
 def reference_relationship_allows_qualifying_relative(
     relationship_code: int | None,
 ) -> bool:
+    """Check the reference-person code only. Parent pointers are checked separately."""
     relationship = _relationship_from_code(relationship_code)
     return relationship in REFERENCE_QUALIFYING_RELATIVE_CODES
 

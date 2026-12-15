@@ -97,10 +97,27 @@ partition = construct_tax_partition(person, year=2024)  # UnitPartition(unit_typ
 
 ### Modes
 
-- **`"policyengine"`** (default, `microunit.POLICYENGINE_MODE`): PolicyEngine's
-  dependency/filing-rule flow.
-- **`"census_documented"`** (`microunit.CENSUS_DOCUMENTED_MODE`): the publicly
-  documented Census tax-model flow.
+- **`"policyengine"`** (default, `microunit.POLICYENGINE_MODE`) first settles
+  qualifying-child claims for adults. A remaining unit can claim an adult
+  relative, including a parent, whose gross income is below the year's limit
+  and for whom it provides more than half of support. Married relatives move
+  together only if both meet those tests for the same claimant. Dependents
+  follow their claimed parent. Related minors without a parent in the
+  household can join the reference person's unit through age 17, subject
+  to the gross income limit at ages 15–17.
+- **`"census_documented"`** (`microunit.CENSUS_DOCUMENTED_MODE`) follows the
+  published Census tax-model flow and skips the adult qualifying-relative test.
+
+PolicyEngine estimates support by assuming families pool money income and
+share it equally. Spouse and parent pointers connect family members, as do
+relationship codes 1–11 to the reference person. Each person's money income
+is floored at zero, then spouses split their combined income equally. Each
+member pays toward their own equal share first. Other members cover the
+shortfall in proportion to their incomes.
+
+This estimate excludes unrelated adults under IRC 152(d)(2)(H) because the
+CPS partner code also covers roommates. It also omits multiple-support
+agreements under IRC 152(d)(3).
 
 ### Input contract
 
