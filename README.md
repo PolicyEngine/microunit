@@ -97,35 +97,113 @@ partition = construct_tax_partition(person, year=2024)  # UnitPartition(unit_typ
 
 ### Modes
 
-- **`"policyengine"`** (default, `microunit.POLICYENGINE_MODE`) first settles
-  qualifying-child claims for adults. A remaining unit can claim an adult
-  relative, including a parent, whose gross income is below the year's limit
-  and for whom it provides more than half of support. Married relatives move
-  together only if both meet those tests for the same claimant. Qualifying
-  children stay with a parent who heads a tax unit or files jointly. If
-  neither parent files, children can follow a dependent parent into the
-  unit that claims that parent. Without a parent in the household, the
-  reference person's children, grandchildren, siblings and foster children
-  join that person's unit regardless of gross income if they meet the
-  qualifying-child age test, have no spouse present and provide at most
-  half of their own support. For this test, SSI and public assistance
-  count as government support and are excluded from the child's own
-  contribution. Both remain in family income. Other related minors without
-  a parent in the household can join through age 17, subject to the gross
-  income limit at ages 15–17.
-- **`"census_documented"`** (`microunit.CENSUS_DOCUMENTED_MODE`) follows the
-  published Census tax-model flow and skips the adult qualifying-relative test.
+The default **`"policyengine"`** mode (`microunit.POLICYENGINE_MODE`)
+uses the dependency and support estimates below. **`"census_documented"`**
+(`microunit.CENSUS_DOCUMENTED_MODE`) follows the published Census tax-model
+flow. It skips the adult qualifying-relative test and the PolicyEngine
+support calculations.
 
-PolicyEngine estimates support by assuming families pool money income and
-share it equally. Spouse and parent pointers connect family members, as do
-relationship codes 1–11 to the reference person. Each person's money income
-is floored at zero, then spouses split their combined income equally. Each
-member pays toward their own equal share first. Other members cover the
-shortfall in proportion to their incomes.
+#### PolicyEngine dependency rules
 
-This estimate excludes unrelated adults under IRC 152(d)(2)(H) because the
-CPS partner code also covers roommates. It also omits multiple-support
-agreements under IRC 152(d)(3).
+People aged 18 or older and minors with `A_MARITL` codes 1–6 start
+filing units. Spouses present together share a unit. The first pass checks
+qualifying children by parent pointer, youngest first. A filing parent,
+including a spouse on a joint return, takes precedence over a non-parent.
+A non-parent can claim a qualifying child only if the child is younger
+than at least one filer, unless the child is permanently disabled.
+
+Only the unit that ultimately contains the reference person can claim by
+relationship code. If conflicting evidence makes the reference person move
+in a cycle, the model uses only pointer claims for the initial units.
+
+Without a resident parent, a child, grandchild, sibling
+or foster child (codes 5, 7, 9 and 11) can qualify as a child regardless of
+gross income if they meet the age rules, have no spouse in their unit and
+provide at most half their own support. **Only this no-parent branch tests
+a qualifying child's self-support.**
+
+A remaining filer can claim a relative identified by a parent pointer in
+either direction or by an eligible reference code. Gross income must be
+below the year's limit and that filer must provide **more than half** the
+relative's support. For a married couple, either spouse can establish
+kinship for both. Both must pass the income and support tests for the same
+claimant. The couple stays joint if either spouse meets the qualifying-child
+age test and has a parent pointer to someone in the household. The survey
+does not establish whether they actually file jointly.
+
+#### Children of dependent parents
+
+Under IRC 152(b)(1), a dependent cannot claim anyone. The model resolves
+parents first, including teen parents. A child stays with a filing parent
+if possible. Otherwise, the model checks whether the child qualifies for
+the unit claiming a dependent parent, directly or through that parent.
+When several adults could claim the child, the model gives priority to
+the dependent parent's claimant. If both parents are dependents, it tries
+their claimants in `PEPAR1`, `PEPAR2` order. It does not compare the
+claimants' incomes under IRC 152(c)(4)(A)(ii).
+
+The parent can establish qualifying-child kinship under IRC 152(c)(2)
+in three ways.
+
+- The parent points to a filer, making the child that filer's grandchild.
+- A filer points to the parent, making the child that filer's sibling.
+- The reference person **files** in that unit and the parent's code is 5,
+  7, 8, 9 or 11. These codes identify a grandchild, later descendant,
+  sibling, niece or nephew, or child of a foster child, respectively.
+
+This kinship counts for `is_related_to_head_or_spouse`. A child who meets
+the age and younger-than-filer rules counts as a qualifying child for
+head-of-household status without a self-support test. If either age rule
+fails, the same kinship can establish a qualifying relative, subject to
+the gross income limit and majority support test.
+
+#### Remaining minors
+
+If a minor cannot follow a dependent parent, try the final reference
+unit's qualifying-child test by code first. A child under 15 can also
+join that unit with a qualifying-relative code and gross income below
+the limit, regardless of majority support. Otherwise the minor forms a
+separate unit.
+
+With no resident parent, try the reference unit's qualifying-child test
+for codes 5, 7, 9 and 11, including self-support. For other codes, minors
+under 15 join the reference unit if they have no parent pointers. With
+only out-of-household pointers they need a qualifying-relative code and
+gross income below the limit. Only minors without a resident parent use
+the separate ages 15–17 fallback, which requires the full qualifying-relative
+tests. Unclaimed minors form their own units.
+
+#### Filing status
+
+Separated heads need a dependent child, including a foster child, for
+`HEAD_OF_HOUSEHOLD`. For `SURVIVING_SPOUSE` the model uses widowed status
+(`A_MARITL=4`) because the death year is unavailable. It requires a
+dependent son, daughter or stepchild of any age, including a qualifying
+relative. A parent pointer to a filer or code 5 when the head is the
+reference person establishes that relationship. A foster child (code 11)
+or a grandchild relationship alone does not qualify.
+
+#### PolicyEngine support estimate
+
+Parent and spouse pointers connect families, as do codes 1–11 to the
+reference person. The model floors money income at zero, splits spouses'
+combined income equally and divides the pool into equal shares. Each member
+pays toward their own share first. Others cover the shortfall in proportion
+to their incomes. Comparisons use integer cents, retaining half-cents for
+spouse splits.
+
+Family income includes SSI and public assistance. Without `PTOTVAL`,
+PolicyEngine adds positive `SSI_VAL` and `PAW_VAL` to the fallback income
+(gross income plus positive Social Security). Census keeps the original
+fallback. The no-parent child test excludes both benefits from the child's
+own contribution. A claimant's own SSI and public assistance count toward
+support the claimant provides to others. This applies Publication 501's
+TANF treatment to both benefits as a modeling assumption. The publication
+does not name SSI.
+
+PolicyEngine omits unrelated adult household members under IRC 152(d)(2)(H)
+because the CPS partner code also covers roommates. It does not model
+multiple-support agreements under IRC 152(d)(3).
 
 ### Input contract
 
@@ -139,7 +217,8 @@ income components (`WSAL_VAL`, `SEMP_VAL`, `FRSE_VAL`, `INT_VAL`, `DIV_VAL`,
 total money income (`PTOTVAL`), enrollment (`A_ENRLW`, `A_FTPT`, `A_HSCOL`),
 and disability flags (`PEDISDRS`, `PEDISEAR`, `PEDISEYE`, `PEDISOUT`,
 `PEDISPHY`, `PEDISREM`). Relationship codes follow the CPS ASEC `A_EXPRRP`
-recode, exposed as `microunit.CPSRelationshipCode`.
+recode, exposed as `microunit.CPSRelationshipCode`. PolicyEngine raises
+`ValueError` for duplicate `PTOTVAL`, `SSI_VAL` or `PAW_VAL` columns.
 
 ### ACS column mapping is the consumer's responsibility
 

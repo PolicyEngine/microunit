@@ -1,15 +1,38 @@
 """Construct tax units from household relationships and income.
 
-PolicyEngine considers qualifying children first, then qualifying relatives,
-including adults. It estimates support by pooling family money income and
-dividing support equally. It omits unrelated adult household members and
-multiple-support agreements. The Census mode follows its own documented flow.
+PolicyEngine prioritizes filing parents. If several other adults could claim
+a child, the model favors the dependent parent's claimant without comparing
+incomes under IRC 152(c)(4)(A)(ii). A dependent parent can establish kinship
+through pointers in either direction with a filer or through codes 5, 7, 8,
+9 or 11 when the reference person files. This counts for relatedness and
+the qualifying-child test for head of household. A non-parent's qualifying
+child must be younger than a filer unless permanently disabled. If the age
+rules fail, the same kinship can support a qualifying-relative claim.
+
+Only the final reference unit can claim by the child's code. Try that unit
+for minors who cannot follow a dependent parent, first as qualifying children,
+then under 15 with a relative code and gross income below the limit. Only
+children without a resident parent face the qualifying-child self-support
+test or use the ages 15–17 qualifying-relative fallback.
+
+For a couple, either spouse establishes kinship and both must pass the relative
+income and majority support tests for one claimant. Keep them joint if either
+meets the child age test and has a resident parent by pointer.
+
+The family pool includes SSI and public assistance. Exclude them from a child's
+own contribution but count a claimant's own benefits as support they provide.
+This extends Publication 501's TANF treatment to SSI, which it does not name.
+
+Widowed heads need a dependent son, daughter or stepchild of any age for
+surviving-spouse status. Use parent pointers to filers or code 5 for a reference
+head. Exclude foster children and grandchild status alone. Census mode uses a
+separate assignment process without PolicyEngine support tests.
 """
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
-from math import fsum
 from typing import Any
 
 import numpy as np
@@ -18,6 +41,7 @@ import pandas as pd
 from microunit.rule_helpers import (
     REFERENCE_OWN_OR_FOSTER_CHILD_CODES,
     REFERENCE_PERSON_CODES,
+    CPSRelationshipCode,
     dependent_gross_income_limit,
     qualifying_child_age_test,
     reference_relationship_allows_qualifying_child,
@@ -50,7 +74,7 @@ DISABILITY_FLAGS = (
 _GROSS_INCOME_COLUMN = "_tax_unit_gross_income"
 _CLAIMANT_INCOME_COLUMN = "_tax_unit_claimant_income"
 _TOTAL_MONEY_INCOME_COLUMN = "_tax_unit_total_money_income"
-_OWN_SUPPORT_INCOME_COLUMN = "_tax_unit_own_support_income"
+_SUPPORT_INCOME_COLUMN = "_tax_unit_support_income"
 _HAS_DISABILITY_COLUMN = "_tax_unit_has_disability"
 _IS_FULL_TIME_STUDENT_COLUMN = "_tax_unit_is_full_time_student"
 
@@ -68,7 +92,8 @@ class _HouseholdPerson:
     gross_income: float
     claimant_income: float
     total_money_income: float
-    own_support_income: float
+    family_support_income: int
+    own_support_income: int
     is_full_time_student: bool
     is_permanently_disabled: bool
 
@@ -91,13 +116,6 @@ class _BaseTaxUnit:
     claimant_income: float = 0.0
     total_money_income: float = 0.0
     head_age: int = 0
-
-
-@dataclass(frozen=True)
-class _ClaimCandidate:
-    unit_key: tuple
-    priority: int
-    score: tuple[Any, ...]
 
 
 def _to_optional_positive_int(value) -> int | None:
@@ -158,18 +176,17 @@ def _estimate_claimant_income(person: pd.DataFrame) -> np.ndarray:
     return estimate_dependent_gross_income(person) + _positive_series(person, "SS_VAL")
 
 
-def _own_support_income(
-    person: pd.DataFrame, total_money_income: np.ndarray
-) -> np.ndarray:
-    if "PTOTVAL" not in person:
-        # The fallback total already excludes SSI and public assistance.
-        return total_money_income
-    return np.maximum(
-        total_money_income
-        - _positive_series(person, "SSI_VAL")
-        - _positive_series(person, "PAW_VAL"),
-        0,
-    )
+def _support_incomes(
+    total: float, ssi: float, assistance: float, has_total: bool
+) -> tuple[int, int]:
+    """Return family and own contributions in half-cents for exact spouse splits."""
+    # Convert each dollar amount to integer cents once, before any pooling.
+    cents = round(float(total) * 100)
+    benefits = round(float(ssi) * 100) + round(float(assistance) * 100)
+    if has_total:
+        return 2 * max(0, cents), 2 * max(0, cents - benefits)
+    # The fallback already excludes both benefits.
+    return 2 * (cents + benefits), 2 * cents
 
 
 def _has_disability(person: pd.DataFrame) -> np.ndarray:
@@ -192,7 +209,17 @@ def _is_full_time_student(person: pd.DataFrame) -> np.ndarray:
     )
 
 
-def _precompute_tax_unit_inputs(person: pd.DataFrame) -> pd.DataFrame:
+def _precompute_tax_unit_inputs(person: pd.DataFrame, mode: str) -> pd.DataFrame:
+    if mode == POLICYENGINE_MODE:
+        duplicates = set(person.columns[person.columns.duplicated()]) & {
+            "PTOTVAL",
+            "SSI_VAL",
+            "PAW_VAL",
+        }
+        if duplicates:
+            raise ValueError(
+                "Duplicate support columns: " + ", ".join(sorted(duplicates))
+            )
     gross_income = estimate_dependent_gross_income(person)
     person[_GROSS_INCOME_COLUMN] = gross_income
     person[_CLAIMANT_INCOME_COLUMN] = gross_income + _positive_series(person, "SS_VAL")
@@ -202,7 +229,17 @@ def _precompute_tax_unit_inputs(person: pd.DataFrame) -> pd.DataFrame:
         else person[_CLAIMANT_INCOME_COLUMN].to_numpy(dtype=float, copy=False)
     )
     person[_TOTAL_MONEY_INCOME_COLUMN] = total_money_income
-    person[_OWN_SUPPORT_INCOME_COLUMN] = _own_support_income(person, total_money_income)
+    if mode == POLICYENGINE_MODE:
+        has_total = "PTOTVAL" in person
+        person[_SUPPORT_INCOME_COLUMN] = [
+            _support_incomes(total, ssi, assistance, has_total)
+            for total, ssi, assistance in zip(
+                total_money_income,
+                _positive_series(person, "SSI_VAL"),
+                _positive_series(person, "PAW_VAL"),
+                strict=True,
+            )
+        ]
     person[_HAS_DISABILITY_COLUMN] = _has_disability(person)
     person[_IS_FULL_TIME_STUDENT_COLUMN] = _is_full_time_student(person)
     return person
@@ -228,11 +265,6 @@ def _prepare_household_people(
         else _numeric_array(household, "PTOTVAL")
         if "PTOTVAL" in household
         else claimant_income.copy()
-    )
-    own_support_income = (
-        household[_OWN_SUPPORT_INCOME_COLUMN].to_numpy(dtype=float, copy=False)
-        if _OWN_SUPPORT_INCOME_COLUMN in household
-        else _own_support_income(household, total_money_income)
     )
     has_disability = (
         household[_HAS_DISABILITY_COLUMN].to_numpy(dtype=bool, copy=False)
@@ -260,6 +292,7 @@ def _prepare_household_people(
             relationship_code = None
         else:
             relationship_code = int(relationship_code)
+        family_income, own_income = row.get(_SUPPORT_INCOME_COLUMN, (0, 0))
         people.append(
             _HouseholdPerson(
                 index=index,
@@ -273,7 +306,8 @@ def _prepare_household_people(
                 gross_income=float(gross_income[row_number]),
                 claimant_income=float(claimant_income[row_number]),
                 total_money_income=float(total_money_income[row_number]),
-                own_support_income=float(own_support_income[row_number]),
+                family_support_income=family_income,
+                own_support_income=own_income,
                 is_full_time_student=bool(is_full_time_student[row_number]),
                 is_permanently_disabled=bool(has_disability[row_number]),
             )
@@ -386,15 +420,6 @@ def _unit_income_score(
     )
 
 
-def _choose_best_candidate(candidates: list[_ClaimCandidate]) -> tuple | None:
-    if not candidates:
-        return None
-    return max(
-        candidates,
-        key=lambda candidate: (candidate.priority, candidate.score),
-    ).unit_key
-
-
 def _choose_best_parent_unit_by_total_money_income(
     candidate_units: list[tuple],
     base_units: dict[tuple, _BaseTaxUnit],
@@ -432,9 +457,9 @@ def _choose_main_filing_unit(
 
 
 def _provides_majority_support(
-    person_income: float,
-    unit_income: float,
-    family_income: float,
+    person_income: int,
+    unit_income: int,
+    family_income: int,
     family_size: int,
 ) -> bool:
     """Does the unit pay strictly more than half of one person's support?"""
@@ -451,13 +476,13 @@ def _provides_majority_support(
 def _family_support_inputs(
     people: list[_HouseholdPerson],
     base_units: dict[tuple, _BaseTaxUnit],
-) -> tuple[dict[int, float], dict[int, tuple[float, int]]]:
+) -> tuple[dict[int, int], dict[int, tuple[int, int]]]:
     """Return each line's own income and its connected family's income and size."""
     reference = next(
         (p.line_no for p in people if p.relationship_code in REFERENCE_PERSON_CODES),
         None,
     )
-    income = {p.line_no: max(p.total_money_income, 0.0) for p in people}
+    income = {p.line_no: p.family_support_income for p in people}
     neighbors = {p.line_no: set() for p in people}
     for person in people:
         links = set(person.parent_lines)
@@ -472,7 +497,7 @@ def _family_support_inputs(
     for unit in base_units.values():
         if unit.spouse_index is not None:
             head, spouse = unit.claimant_lines
-            income[head] = income[spouse] = (income[head] + income[spouse]) / 2
+            income[head] = income[spouse] = (income[head] + income[spouse]) // 2
 
     families = {}
     for line in neighbors:
@@ -485,82 +510,151 @@ def _family_support_inputs(
             if member not in family:
                 family.add(member)
                 pending.extend(neighbors[member] - family)
-        totals = (fsum(income[i] for i in family), len(family))
+        totals = (sum(income[i] for i in family), len(family))
         for member in family:
             families[member] = totals
     return income, families
 
 
-def _qualifying_relative_claims(
-    people: list[_HouseholdPerson],
-    units: dict[tuple, _BaseTaxUnit],
-    reference_unit_key: tuple | None,
-    year: int,
-) -> dict[tuple, tuple]:
-    """Claim whole surviving units under the IRC 152(d) survey approximation.
+def _child_age_test(person: _HouseholdPerson) -> bool:
+    return qualifying_child_age_test(
+        age=person.age,
+        is_full_time_student=person.is_full_time_student,
+        is_permanently_disabled=person.is_permanently_disabled,
+    )
 
-    Either spouse can establish the relationship. We omit unrelated adult
-    household members under 152(d)(2)(H) because the partner code also covers
-    roommates. We do not model multiple-support agreements under 152(d)(3).
-    """
-    if len(units) < 2:
-        return {}
-    by_line = {p.line_no: p for p in people}
-    income, families = _family_support_inputs(people, units)
-    parents = {
-        key: {parent for i in unit.claimant_lines for parent in by_line[i].parent_lines}
-        for key, unit in units.items()
-    }
-    limit = dependent_gross_income_limit(year)
 
-    def _claimant_for(key: tuple) -> tuple | None:
-        lines = units[key].claimant_lines
-        if any(by_line[i].gross_income >= limit for i in lines):
-            return None
-        reference_relative = any(
-            reference_relationship_allows_qualifying_relative(
-                by_line[i].relationship_code
-            )
-            for i in lines
+class _DependencyRules:
+    """Evaluate a claim against the actual filers, using one family income pool."""
+
+    def __init__(
+        self,
+        people: list[_HouseholdPerson],
+        base_units: dict[tuple, _BaseTaxUnit],
+        year: int,
+    ) -> None:
+        self.by_line = {p.line_no: p for p in people}
+        self.income, self.families = _family_support_inputs(people, base_units)
+        self.year = year
+
+    def kin_through_parent(
+        self,
+        person: _HouseholdPerson,
+        unit: _BaseTaxUnit,
+        dependent_lines: Collection[int],
+    ) -> bool:
+        """Check IRC 152(c)(2) through a parent claimed by these filers."""
+        for line in person.parent_lines:
+            if line not in dependent_lines:
+                continue
+            parent = self.by_line[line]
+            for i in unit.claimant_lines:
+                filer = self.by_line[i]
+                # The filer is a grandparent or shares the child's parent.
+                if i in parent.parent_lines or line in filer.parent_lines:
+                    return True
+                # A reference person who is a dependent cannot supply this link.
+                if filer.relationship_code in REFERENCE_PERSON_CODES and (
+                    reference_relationship_allows_qualifying_child(
+                        parent.relationship_code
+                    )
+                    or parent.relationship_code == CPSRelationshipCode.PARENT
+                ):
+                    return True
+        return False
+
+    def child_age_for_filers(
+        self, person: _HouseholdPerson, unit: _BaseTaxUnit
+    ) -> bool:
+        return _child_age_test(person) and (
+            person.is_permanently_disabled
+            or any(person.age < self.by_line[i].age for i in unit.claimant_lines)
         )
-        candidates = []
-        for other, unit in units.items():
-            if other == key:
-                continue
-            is_child = not parents[key].isdisjoint(unit.claimant_lines)
-            is_parent = not parents[other].isdisjoint(lines)
-            if is_child or is_parent:
-                priority = 60
-            elif other == reference_unit_key and reference_relative:
-                priority = 50
-            else:
-                continue
-            unit_income = sum(income[i] for i in unit.claimant_lines)
-            if all(
-                _provides_majority_support(income[i], unit_income, *families[i])
-                for i in lines
-            ):
-                candidates.append(
-                    _ClaimCandidate(other, priority, _unit_income_score(other, units))
-                )
-        return _choose_best_candidate(candidates)
 
-    # Settle the reference pointer first so its relatives see the same
-    # surviving claimant in any iteration order. Only one unit per family
-    # can pay a majority, so that claimant cannot itself be claimed here.
+    def reference_child(self, person: _HouseholdPerson, unit: _BaseTaxUnit) -> bool:
+        if not (
+            reference_relationship_allows_qualifying_child(person.relationship_code)
+            and self.child_age_for_filers(person, unit)
+        ):
+            return False
+        # Only the no-parent branch tests the child's own support.
+        if any(i in self.by_line for i in person.parent_lines):
+            return True
+        total, size = self.families[person.line_no]
+        return 2 * size * person.own_support_income <= total
+
+    def relative(
+        self,
+        lines: tuple[int, ...],
+        unit: _BaseTaxUnit,
+        is_reference: bool,
+        *,
+        kin_through_parent: bool = False,
+    ) -> bool:
+        """Either spouse can establish kinship. Both must pass income and support."""
+        relatives = [self.by_line[i] for i in lines]
+        if len(lines) == 2 and any(
+            _child_age_test(p) and any(i in self.by_line for i in p.parent_lines)
+            for p in relatives
+        ):
+            # We cannot observe whether this couple actually files jointly.
+            return False
+        filers = unit.claimant_lines
+        related = (
+            kin_through_parent
+            or any(i in filers for p in relatives for i in p.parent_lines)
+            or any(i in lines for j in filers for i in self.by_line[j].parent_lines)
+            or (
+                is_reference
+                and any(
+                    reference_relationship_allows_qualifying_relative(
+                        p.relationship_code
+                    )
+                    for p in relatives
+                )
+            )
+        )
+        if not related:
+            return False
+        unit_income = sum(self.income[i] for i in filers)
+        return all(
+            p.gross_income < dependent_gross_income_limit(self.year)
+            and _provides_majority_support(
+                self.income[p.line_no], unit_income, *self.families[p.line_no]
+            )
+            for p in relatives
+        )
+
+
+def _qualifying_relative_claims(
+    rules: _DependencyRules,
+    units: dict[tuple, _BaseTaxUnit],
+    reference: tuple | None,
+) -> dict[tuple, tuple]:
+    # A majority of one person's support requires more than half of family
+    # income. At most one unit can qualify, and it cannot itself be claimed here.
     claims = {}
-    if reference_unit_key is not None:
-        claimant = _claimant_for(reference_unit_key)
-        if claimant is not None:
-            claims[reference_unit_key] = claimant
-            reference_unit_key = claimant
-    for key in units:
-        if key == reference_unit_key or key in claims:
-            continue
-        claimant = _claimant_for(key)
-        if claimant is not None:
-            claims[key] = claimant
+    for key, unit in units.items():
+        for other, claimant in units.items():
+            if other != key and rules.relative(
+                unit.claimant_lines, claimant, other == reference
+            ):
+                claims[key] = other
+                break
     return claims
+
+
+def _is_surviving_spouse_child(
+    dependent: _HouseholdPerson, head: _HouseholdPerson, claimant_lines: set[int]
+) -> bool:
+    """A dependent son, daughter or stepchild of any age under IRC 2(a)(1)(B)."""
+    return dependent.relationship_code != CPSRelationshipCode.FOSTER_CHILD and (
+        not claimant_lines.isdisjoint(dependent.parent_lines)
+        or (
+            head.relationship_code in REFERENCE_PERSON_CODES
+            and dependent.relationship_code == CPSRelationshipCode.OWN_CHILD
+        )
+    )
 
 
 def _determine_final_assignments_for_household_policyengine(
@@ -569,115 +663,168 @@ def _determine_final_assignments_for_household_policyengine(
 ) -> tuple[dict[int, tuple], dict[int, str], dict[tuple, str], dict[int, bool]]:
     base_units, base_unit_by_person, reference_unit_key = _build_base_tax_units(people)
     person_by_index = {person.index: person for person in people}
-    person_by_line = {person.line_no: person for person in people}
+    rules = _DependencyRules(people, base_units, year)
+    person_by_line = rules.by_line
 
-    claims: dict[tuple, tuple] = {}
-    survivors = dict(base_units)
-
-    def _filing_parent_unit(person: _HouseholdPerson) -> tuple | None:
-        # Under IRC 152(c)(4), filing parents take priority over anyone
-        # who claims a dependent parent. Either spouse can be the parent.
+    def _filing_parent_unit(
+        person: _HouseholdPerson, filers: dict[tuple, _BaseTaxUnit]
+    ) -> tuple | None:
+        # Filing parents take priority over anyone who claims a dependent
+        # parent. Either spouse can be the parent.
         if not person.parent_lines:
             return None
         candidates = (
             key
-            for key, unit in survivors.items()
+            for key, unit in filers.items()
             if unit.head_index != person.index
             and any(line in person.parent_lines for line in unit.claimant_lines)
         )
         return max(
-            candidates, key=lambda k: _unit_income_score(k, survivors), default=None
+            candidates, key=lambda k: _unit_income_score(k, filers), default=None
         )
 
-    # Retain the youngest-first qualifying-child pass. A dependent student
-    # cannot subsequently claim a relative, even if they earn the most.
+    # Only age-eligible children leave the initial filer pool. Keep the
+    # other pointers for possible relative claims through a dependent parent.
+    base_unit_by_line = {
+        line: key for key, unit in base_units.items() for line in unit.claimant_lines
+    }
+    parent_units = {}
+    remaining = dict(base_units)
     for person in sorted(people, key=lambda item: (item.age, item.line_no)):
         key = base_unit_by_person.get(person.index)
         if key is None or base_units[key].spouse_index is not None:
             continue
-        if not qualifying_child_age_test(
-            age=person.age,
-            is_full_time_student=person.is_full_time_student,
-            is_permanently_disabled=person.is_permanently_disabled,
-        ):
+        parents = {
+            line: base_unit_by_line[line]
+            for line in person.parent_lines
+            if line in base_unit_by_line and line != person.line_no
+        }
+        if not parents:
             continue
-        parent = _filing_parent_unit(person)
-        if parent is not None:
-            claims[key] = parent
-            del survivors[key]
+        parent_units[key] = parents
+        if _child_age_test(person) and any(p in remaining for p in parents.values()):
+            del remaining[key]
 
-    def _resolve_surviving_unit(key: tuple) -> tuple:
-        while key in claims:
-            # The parent chosen for a qualifying child may later become a
-            # dependent. Check the other parent before following that chain.
-            if claims[key] in claims:
-                child = person_by_index[base_units[key].head_index]
-                parent = _filing_parent_unit(child)
-                if parent is not None:
-                    return parent
-            key = claims[key]
-        return key
+    def _can_follow(
+        person: _HouseholdPerson,
+        unit: _BaseTaxUnit,
+        reference: tuple | None,
+        dependent_lines: Collection[int],
+    ) -> bool:
+        kin = rules.kin_through_parent(person, unit, dependent_lines)
+        if kin and rules.child_age_for_filers(person, unit):
+            return True
+        if unit.key == reference and rules.reference_child(person, unit):
+            return True
+        return rules.relative(
+            (person.line_no,), unit, unit.key == reference, kin_through_parent=kin
+        )
 
-    reference = (
-        _resolve_surviving_unit(reference_unit_key)
-        if reference_unit_key is not None
-        else None
-    )
-
-    support_inputs = None
-
-    def _qualifies_without_resident_parent(person: _HouseholdPerson) -> bool:
-        nonlocal support_inputs
-        if any(line in person_by_line for line in person.parent_lines):
+    def _reference_minor(person: _HouseholdPerson, unit: _BaseTaxUnit) -> bool:
+        if person.age >= 18:
             return False
-        if not qualifying_child_age_test(
-            age=person.age,
-            is_full_time_student=person.is_full_time_student,
-            is_permanently_disabled=person.is_permanently_disabled,
+        if rules.reference_child(person, unit):
+            return True
+        has_resident_parent = any(i in person_by_line for i in person.parent_lines)
+        if not has_resident_parent and reference_relationship_allows_qualifying_child(
+            person.relationship_code
         ):
+            # The fallback cannot bypass a no-parent child's self-support test.
             return False
-        if support_inputs is None:
-            support_inputs = _family_support_inputs(people, base_units)
-        _, families = support_inputs
-        total, size = families[person.line_no]
-        # IRC 152(c)(1)(D) allows a child to provide up to half their support.
-        # IRS Pub. 501 (2025), "Support Test (To Be a Qualifying Relative)",
-        # generally attributes welfare to the state and Social Security used
-        # for the child's own support to the child. TANF spent on another
-        # person counts as support from the taxpayer who spends it. Pub. 501
-        # does not name SSI. We infer that this needs-based benefit is state
-        # support too. Both SSI and public assistance stay in the family total.
-        return 2 * size * person.own_support_income <= total
+        if person.age < 15:
+            return not person.parent_lines or (
+                reference_relationship_allows_qualifying_relative(
+                    person.relationship_code
+                )
+                and person.gross_income < dependent_gross_income_limit(year)
+            )
+        return not has_resident_parent and rules.relative((person.line_no,), unit, True)
 
-    reference_children = []
-    if reference is not None:
-        for key, unit in list(survivors.items()):
-            if key == reference or unit.spouse_index is not None:
+    def _nonparent_claimant(
+        person: _HouseholdPerson,
+        dependent_parents: dict[int, tuple],
+        filers: dict[tuple, _BaseTaxUnit],
+        reference: tuple | None,
+    ) -> tuple | None:
+        # Try both parents' claimants in pointer order before the reference
+        # fallback. A provisional reference holder may itself have been claimed.
+        for line, key in dependent_parents.items():
+            if key in filers and _can_follow(person, filers[key], reference, (line,)):
+                return key
+        if reference in filers and _reference_minor(person, filers[reference]):
+            return reference
+        return None
+
+    def _settle_claims(
+        reference: tuple | None,
+    ) -> tuple[dict[tuple, tuple], dict[tuple, _BaseTaxUnit]]:
+        survivors = dict(remaining)
+        claims = {}
+        if reference is not None:
+            for key, unit in list(survivors.items()):
+                if key == reference or unit.spouse_index is not None:
+                    continue
+                head = person_by_index[unit.head_index]
+                if not any(
+                    i in person_by_line for i in head.parent_lines
+                ) and rules.reference_child(head, base_units[reference]):
+                    claims[key] = reference
+                    del survivors[key]
+
+        relatives = _qualifying_relative_claims(rules, survivors, reference)
+        for key in relatives:
+            del survivors[key]
+        claims.update(relatives)
+
+        # Revisit parents first. Preserve direct relative claims, then check
+        # whether a dependent parent establishes kinship for an unclaimed adult.
+        for key, parents in reversed(parent_units.items()):
+            if key in claims:
                 continue
-            head = person_by_index[unit.head_index]
-            if reference_relationship_allows_qualifying_child(
-                head.relationship_code
-            ) and _qualifies_without_resident_parent(head):
-                claims[key] = reference
-                reference_children.append(key)
-                del survivors[key]
+            person = person_by_index[base_units[key].head_index]
+            if key not in remaining:
+                parent = _filing_parent_unit(person, survivors)
+                if parent is not None:
+                    claims[key] = parent
+                    continue
+            dependent_parents = {
+                line: claims[p]
+                for line, p in parents.items()
+                if p in claims and claims[p] != key
+            }
+            claimant = _nonparent_claimant(
+                person, dependent_parents, survivors, reference
+            )
+            if claimant is None:
+                survivors[key] = base_units[key]
+            else:
+                claims[key] = claimant
+                survivors.pop(key, None)
+        return claims, survivors
 
-    relative_claims = _qualifying_relative_claims(people, survivors, reference, year)
-    claims.update(relative_claims)
-    for key in relative_claims:
-        del survivors[key]
-    if reference_unit_key is not None:
-        reference_unit_key = _resolve_surviving_unit(reference_unit_key)
-        # A newly dependent parent can redirect the reference person to
-        # their other filing parent. Keep the children with that final unit.
-        if reference_unit_key != reference:
-            for key in reference_children:
-                claims[key] = reference_unit_key
+    reference = reference_unit_key
+    if reference in parent_units and reference not in remaining:
+        person = person_by_index[base_units[reference].head_index]
+        reference = _filing_parent_unit(person, remaining) or reference
+    # Recompute code claims whenever the reference person changes units.
+    # If conflicting pointers and codes imply a cycle, retain only pointer
+    # claims for the base units.
+    tried = set()
+    while reference not in tried:
+        tried.add(reference)
+        claims, survivors = _settle_claims(reference)
+        holder = claims.get(reference_unit_key, reference_unit_key)
+        if holder == reference:
+            break
+        reference = holder
+    else:
+        claims, survivors = _settle_claims(None)
+    reference_unit_key = claims.get(reference_unit_key, reference_unit_key)
 
     final_unit_key_by_person: dict[int, tuple] = {}
     roles_by_person: dict[int, str] = {}
     for index, key in base_unit_by_person.items():
-        final_unit_key_by_person[index] = _resolve_surviving_unit(key)
+        final_unit_key_by_person[index] = claims.get(key, key)
         if key in claims:
             roles_by_person[index] = DEPENDENT
         elif index == base_units[key].spouse_index:
@@ -696,28 +843,16 @@ def _determine_final_assignments_for_household_policyengine(
         ]
         for parent in parents:
             _assign_minor(parent)
-        claimant = _filing_parent_unit(person)
+        claimant = _filing_parent_unit(person, survivors)
         if claimant is None:
-            inherited = (
-                final_unit_key_by_person[p.index]
-                for p in parents
-                if roles_by_person[p.index] == DEPENDENT
+            dependent_parents = {
+                parent.line_no: final_unit_key_by_person[parent.index]
+                for parent in parents
+                if roles_by_person[parent.index] == DEPENDENT
+            }
+            claimant = _nonparent_claimant(
+                person, dependent_parents, survivors, reference_unit_key
             )
-            claimant = max(
-                inherited, key=lambda k: _unit_income_score(k, survivors), default=None
-            )
-        if claimant is None and reference_unit_key is not None:
-            if reference_relationship_allows_qualifying_child(person.relationship_code):
-                if _qualifies_without_resident_parent(person):
-                    claimant = reference_unit_key
-            elif (not person.parent_lines and person.age < 15) or (
-                (not parents or person.age < 15)
-                and reference_relationship_allows_qualifying_relative(
-                    person.relationship_code
-                )
-                and person.gross_income < dependent_gross_income_limit(year)
-            ):
-                claimant = reference_unit_key
         if claimant is None:
             # An independent teen can be a filing parent without having
             # started a base unit.
@@ -752,13 +887,24 @@ def _determine_final_assignments_for_household_policyengine(
         claimant_parents = {
             parent for i in claimant_lines for parent in person_by_line[i].parent_lines
         }
+        dependent_lines = {p.line_no for p in members if roles[p.index] == DEPENDENT}
+        kin_through_parent = {
+            p.index
+            for p in members
+            if roles[p.index] == DEPENDENT
+            and rules.kin_through_parent(p, survivors[unit_key], dependent_lines)
+        }
 
         for person in members:
             if roles[person.index] in {HEAD, SPOUSE}:
                 related_to_head_or_spouse[person.index] = True
                 continue
+            # Claimed couples establish kinship through either spouse.
+            original_unit = base_units.get(base_unit_by_person.get(person.index))
             related_to_head_or_spouse[person.index] = (
-                person.line_no in claimant_parents
+                (original_unit is not None and original_unit.spouse_index is not None)
+                or person.index in kin_through_parent
+                or person.line_no in claimant_parents
                 or any(
                     parent_line in claimant_lines for parent_line in person.parent_lines
                 )
@@ -789,17 +935,18 @@ def _determine_final_assignments_for_household_policyengine(
         has_qualifying_child = any(
             roles[person.index] == DEPENDENT
             and (
-                any(
-                    parent_line in claimant_lines for parent_line in person.parent_lines
+                (
+                    not claimant_lines.isdisjoint(person.parent_lines)
+                    and _child_age_test(person)
                 )
-                or reference_relationship_allows_qualifying_child(
-                    person.relationship_code
+                or (
+                    person.index in kin_through_parent
+                    and rules.child_age_for_filers(person, survivors[unit_key])
                 )
-            )
-            and qualifying_child_age_test(
-                age=person.age,
-                is_full_time_student=person.is_full_time_student,
-                is_permanently_disabled=person.is_permanently_disabled,
+                or (
+                    unit_key == reference_unit_key
+                    and rules.reference_child(person, survivors[unit_key])
+                )
             )
             for person in members
         )
@@ -811,7 +958,12 @@ def _determine_final_assignments_for_household_policyengine(
         )
         has_head_of_household_person = has_qualifying_child or has_qualifying_relative
 
-        if head.marital_status == 4 and has_qualifying_child:
+        # The death year is unobserved. Use marital status 4 as the proxy.
+        if head.marital_status == 4 and any(
+            roles[person.index] == DEPENDENT
+            and _is_surviving_spouse_child(person, head, claimant_lines)
+            for person in members
+        ):
             filing_status_by_unit[unit_key] = "SURVIVING_SPOUSE"
         elif has_head_of_household_person:
             filing_status_by_unit[unit_key] = "HEAD_OF_HOUSEHOLD"
@@ -960,7 +1112,7 @@ def construct_tax_units(
         )
 
     original_index = person.index
-    person = _precompute_tax_unit_inputs(person.reset_index(drop=True))
+    person = _precompute_tax_unit_inputs(person.reset_index(drop=True), mode)
     person_assignments = pd.DataFrame(index=original_index)
     unit_key_records: list[tuple] = []
     unit_filing_records: list[str] = []
