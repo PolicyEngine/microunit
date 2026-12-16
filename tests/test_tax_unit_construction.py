@@ -1778,34 +1778,36 @@ def _oracle_kinship(rows, reference):
             children.update({(-i, reference), (-i, i)})
         elif row.A_EXPRRP == 11:
             foster.add((reference, i))
-    for i, row in rows.items():
-        if row.A_EXPRRP == 7 and (reference, i) not in _compose(children, pointers):
-            children.update({(reference, -i), (-i, i)})
     children -= _inverse(_closure(children))
     pointers &= children
+    grandchildren = _compose(children, children)
+    descendants = _closure(children)
+    for i, row in rows.items():
+        if (
+            row.A_EXPRRP == 7
+            and (reference, i) not in grandchildren
+            and (i, reference) not in descendants
+        ):
+            children.update({(reference, -i), (-i, i)})
 
     qc, qr, household = _relationship_sets(children, spouses, foster)
-    # A reversed code alone can't make R a dependent.
-    # Check whether any path of parent or spouse pointers also connects them.
     connected = _closure(pointers | _inverse(pointers) | spouses)
+    # A known path, including through in-laws, displaces the presumption.
+    identity = {(x, x) for x in rows.keys() | {v for pair in children for v in pair}}
+    spouse = identity | spouses
+    down = identity | _closure(children)
+    known = _compose(spouse, _inverse(down), spouse, down, spouse)
     for i, row in rows.items():
-        if row.A_EXPRRP in {5, 7, 8, 9, 11} and (i, reference) not in connected:
-            for relation in (qc, qr, household):
-                relation.discard((i, reference))
-        if row.A_EXPRRP == 10 and (reference, i) not in household:
+        if row.A_EXPRRP == 10 and (reference, i) not in known:
             qr.add((reference, i))
-    parents = pointers | {
-        (reference, i)
-        for i, row in rows.items()
-        if row.A_EXPRRP == 5 and (reference, i) in children
-    }
+    parents = children | _compose(spouses, children)
     links = (
         children
         | spouses
         | foster
         | {(reference, i) for i, row in rows.items() if row.A_EXPRRP == 10}
     )
-    return pointers, parents, children, qc, qr, household, links
+    return pointers, parents, children, qc, qr, household, links, connected
 
 
 def _dropped_claims(person):
@@ -1836,7 +1838,7 @@ def _assert_household_claims(rows, filers, result, dropped=frozenset()):
         i: {i} for i, row in rows.items() if i not in filers and not row.A_SPOUSE
     }
     filing = {h: members for h, members in units.items() if result[h][1] == "HEAD"}
-    pointers, parents, children, qc, qr, household, links = _oracle_kinship(
+    pointers, parents, children, qc, qr, household, links, connected = _oracle_kinship(
         rows, reference
     )
     supported, self_supporting = _fraction_support(rows, filing, links)
@@ -1857,7 +1859,15 @@ def _assert_household_claims(rows, filers, result, dropped=frozenset()):
             assert i in filing  # Treat the couple as filing jointly.
             continue
 
-        eligible = {h: a for h, a in eligible.items() if (h, i) not in dropped}
+        eligible = {
+            h: people
+            for h, people in eligible.items()
+            if (h, i) not in dropped
+            and (
+                reference not in members
+                or any((a, reference) in connected for a in people)
+            )
+        }
         # 152(c)(4) compares parents before nonparents, then compares AGI.
         scores = {}
         for h, x in age_kin:
@@ -1892,11 +1902,11 @@ def _assert_household_claims(rows, filers, result, dropped=frozenset()):
                 and row.A_AGE < 15
                 and reference in eligible
                 and not any(x == i for _, x in pointers)
-                and row.A_EXPRRP not in {5, 7, 9, 11}
+                and (row.A_EXPRRP not in {5, 7, 9, 11} or i not in self_supporting)
                 and (
                     row.WSAL_VAL < 5_050
-                    if row.A_EXPRRP in {8, 10}
-                    else row.PEPAR1 == row.PEPAR2 == -1
+                    if row.A_EXPRRP in {5, 7, 8, 9, 10, 11}
+                    else row.PEPAR1 == row.PEPAR2 == -1 and not row.A_SPOUSE
                 )
             ):
                 expected = reference
@@ -1989,9 +1999,9 @@ def _by_line(person):
             [1, 1, 1, 7, 5, 1, 7],
             id="parent-claimed-as-relative",
         ),
-        # Line 6 wins on income, then qualifies as line 1's disabled child.
-        # Line 2 stays with parent 4. Only 3 and 6 are R's children,
-        # so R cannot compete with 4 as a third parent of 2.
+        # Both {1, 4, 5} and {4, 5, 6} are stable. In the latter, 6 claims
+        # child 2 as a parent with $1 AGI, beating every $0 parent claim
+        # in the former. Line 6 also supports 1 and claims sibling 3.
         pytest.param(
             dict(
                 A_AGE=[57, 17, 0, 60, 60, 42],
@@ -2002,7 +2012,7 @@ def _by_line(person):
                 PEDISPHY=[0, 0, 0, 0, 0, 1],
             ),
             [0, 0, 0, 0, 0, 1],
-            [1, 4, 1, 4, 5, 1],
+            [6, 6, 6, 4, 5, 6],
             id="parent-claimed-as-child",
         ),
     ],

@@ -9,9 +9,8 @@ Code 11 assumes eligible foster placement. Disability flags and enrollment
 are proxies for 22(e)(3) and the five-month student test.
 
 Tax-unit construction ranks qualifying-child claims by filing parent,
-estimated AGI and head line before testing relative support. It preserves
-the direct filing parent's self-support exception and the reverse-code
-limit. See the README for the joint-return, support and widowhood assumptions.
+estimated AGI and head line, ahead of qualifying-relative claims.
+See the README for the joint-return, support and widowhood assumptions.
 Map non-CPS relationships to A_EXPRRP before calling construct_tax_units.
 """
 
@@ -53,14 +52,6 @@ REFERENCE_SPOUSE_CODES = frozenset(
     {
         CPSRelationshipCode.HUSBAND,
         CPSRelationshipCode.WIFE,
-    }
-)
-
-# Census CPS Subject Definitions include stepchildren and adopted children in "own children".
-REFERENCE_OWN_OR_FOSTER_CHILD_CODES = frozenset(
-    {
-        CPSRelationshipCode.OWN_CHILD,
-        CPSRelationshipCode.FOSTER_CHILD,
     }
 )
 

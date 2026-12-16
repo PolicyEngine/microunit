@@ -49,22 +49,16 @@ class KinshipGraph:
 
     def __init__(self, people: list[_HouseholdPerson]) -> None:
         self.by_line = rows = {p.line_no: p for p in people}
-        self.reference = ref = next(
-            (
-                i
-                for i, p in rows.items()
-                if p.relationship_code in REFERENCE_PERSON_CODES
-            ),
-            None,
-        )
+        references = [
+            i for i, p in rows.items() if p.relationship_code in REFERENCE_PERSON_CODES
+        ]
+        self.reference = ref = references[0] if len(references) == 1 else None
         pointers = {
             (parent, i)
             for i, person in rows.items()
             for parent in person.parent_lines
             if parent in rows and parent != i
         }
-        self.dropped_cycles = _cyclic_edges(pointers)
-        pointers -= self.dropped_cycles
         self.spouses = {
             i: p.spouse_line
             for i, p in rows.items()
@@ -89,12 +83,6 @@ class KinshipGraph:
                     self.foster.add((ref, i))
                 elif code == Code.OTHER_RELATIVE:
                     self.other.add((ref, i))
-            for i, p in rows.items():
-                if p.relationship_code == Code.GRANDCHILD and not any(
-                    (ref, parent) in edges and (parent, i) in pointers
-                    for parent in p.parent_lines
-                ):
-                    edges.update({(ref, -i), (-i, i)})
             # A unique uncontradicted spouse code can fill in missing pointers.
             matches = [
                 i
@@ -109,7 +97,9 @@ class KinshipGraph:
                 self.spouses[ref] = matches[0]
                 self.spouses[matches[0]] = ref
 
-        self.dropped_cycles.update(_cyclic_edges(edges))
+        # A pointer cycle can overlap one supplied by the codes. Mark both
+        # on the same graph, before introducing any grandchild intermediaries.
+        self.dropped_cycles = _cyclic_edges(edges)
         edges -= self.dropped_cycles
         self.pointers = pointers & edges
         pointer_links = defaultdict(set)
@@ -125,6 +115,19 @@ class KinshipGraph:
         for a, x in edges:
             self.parents[x].add(a)
             self.children[a].add(x)
+        if ref is not None:
+            above_reference = _reachable(ref, self.parents)
+            for i, p in rows.items():
+                if (
+                    p.relationship_code == Code.GRANDCHILD
+                    and i not in above_reference
+                    and not self.children[ref] & self.parents[i]
+                ):
+                    self.parents[-i].add(ref)
+                    self.parents[i].add(-i)
+                    self.children[ref].add(-i)
+                    self.children[-i].add(i)
+                    edges.update({(ref, -i), (-i, i)})
         for a, x in edges | self.foster | self.other | set(self.spouses.items()):
             self.neighbors[a].add(x)
             self.neighbors[x].add(a)
@@ -136,6 +139,16 @@ class KinshipGraph:
             for i in nodes
         }
         down = {i: _reachable(i, self.children) for i in nodes}
+        # Code 10 is a presumption only when the actual relationship is
+        # unknown. Either leg may be empty, and a spouse may occur at each
+        # endpoint and at the turn from ancestors to descendants.
+        self.known_relatives = set()
+        if self.other:
+            starts = self._with_spouses({ref})
+            tops = starts.union(*(self.ancestors[i] for i in starts))
+            tops = self._with_spouses(tops)
+            ends = tops.union(*(down[i] for i in tops))
+            self.known_relatives = self._with_spouses(ends)
         # An eligible foster child is placed with the claimant. That child and
         # their descendants count for the claimant, never for the claimant's
         # own parents, siblings or children.
@@ -189,6 +202,9 @@ class KinshipGraph:
                 )
             }
 
+    def _with_spouses(self, lines: set[int]) -> set[int]:
+        return lines | {self.spouses[i] for i in lines if i in self.spouses}
+
     def family(self, line: int) -> set[int]:
         """Connected component for support, including code 10, excluding virtuals."""
         return (_reachable(line, self.neighbors) | {line}) & self.by_line.keys()
@@ -202,18 +218,12 @@ class KinshipGraph:
             return "graph_qr"
         if x in self.household[a]:
             return "graph_qr_h"
-        if (a, x) in self.other:
+        if (a, x) in self.other and x not in self.known_relatives:
             return "code10_qr"
         return None
 
-    def can_claim(self, a: int, x: int) -> bool:
-        """A code read in reverse cannot by itself make R someone's dependent."""
-        if x != self.reference or self.by_line[a].relationship_code not in {
-            Code.OWN_CHILD,
-            Code.GRANDCHILD,
-            Code.PARENT,
-            Code.SIBLING,
-            Code.FOSTER_CHILD,
-        }:
-            return True
-        return a in self.pointer_family
+    def can_claim(self, filers: tuple[int, ...], targets: tuple[int, ...]) -> bool:
+        """The reference-person restriction applies to the whole target unit."""
+        return self.reference not in targets or not self.pointer_family.isdisjoint(
+            filers
+        )

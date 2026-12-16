@@ -1,11 +1,14 @@
 """Hand-calculated 2024 households for the PolicyEngine kinship rules."""
 
-from itertools import permutations
+import os
+from itertools import accumulate, permutations
 
 import pandas as pd
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-from microunit import construct_tax_units
+from microunit import CPSRelationshipCode, construct_tax_units
 
 HOH = "HEAD_OF_HOUSEHOLD"
 SINGLE = "SINGLE"
@@ -117,6 +120,17 @@ def _dependent_parent(code):
         [1, 1, 3],
         {1: HOH, 3: SINGLE},
     )
+
+
+def _competing_parents(parent, sibling, other_parent):
+    # Both code-8 parents connect to the reference person through pointers.
+    # Line 2 has parent priority over sibling 3 and higher AGI than parent 4.
+    return [
+        _person(1, 18, 1, parents=[4]),
+        _person(2, 45, 8, parent),
+        _person(3, 25, 9, sibling, [2, 4]),
+        _person(4, 50, 8, other_parent),
+    ]
 
 
 CASES = {
@@ -313,11 +327,151 @@ CASES = {
     # Census has one $1,000 filer and no dependents. The caller's
     # support column is unrelated to this mode.
     "L": ([_person(1, 40, 1, 1_000, _tax_unit_support_income=0)], [1], {1: SINGLE}),
+    # Line 3 pays $100,000 / 4 > $115,000 / 8 for grandparent 1.
+    # Line 4 can claim disabled sibling 2, who provides $8,000 < $115,000 / 8.
+    # With 1 and 2 both dependent, neither can claim either filer.
+    "1": (
+        [
+            _person(1, 65, 1),
+            _person(2, 40, 5, 8_000, [1], disabled=True),
+            _person(3, 17, 7, 100_000, [2]),
+            _person(4, 38, 5, 7_000, disabled=True),
+        ],
+        [3, 4, 3, 4],
+        {3: HOH, 4: HOH},
+    ),
+    # Parent 5 files and can claim line 4 despite the child's $100,000.
+    # Line 4 cannot then claim grandparent 2, who files and claims 3.
+    "2": (
+        [
+            _person(1, 17, 2),
+            _person(2, 42, 12),
+            _person(3, 18, 12, 8_000, [2]),
+            _person(4, 1, 12, parents=[3, 5], INT_VAL=100_000, PTOTVAL=100_000),
+            _person(5, 14, 12, 6_000),
+        ],
+        [1, 2, 2, 5, 5],
+        {1: SINGLE, 2: HOH, 5: HOH},
+    ),
+    # A reference person stays protected without a pointer path, whether
+    # the reference person or the would-be claimant files jointly.
+    "3a": (
+        [
+            _person(1, 65, 1, marital=1, spouse=2),
+            _person(2, 64, 4, marital=1, spouse=1),
+            _person(3, 35, 5, 60_000),
+        ],
+        [1, 1, 3],
+        {1: "JOINT", 3: SINGLE},
+    ),
+    "3b": (
+        [
+            _person(1, 70, 1),
+            _person(2, 45, 5, 30_000, marital=1, spouse=3),
+            _person(3, 44, 10, 30_000, marital=1, spouse=2),
+        ],
+        [1, 2, 2],
+        {1: SINGLE, 2: "JOINT"},
+    ),
+    # Line 3 supplies $60,000 / 4 > $80,000 / 8 for parent 4 in case 4.
+    # The parent's $30,000 exceeds the income limit in case 4b.
+    "4": (_competing_parents(20_000, 60_000, 0), [2, 2, 3, 3], {2: HOH, 3: HOH}),
+    "4b": (
+        _competing_parents(60_000, 10_000, 30_000),
+        [2, 2, 3, 4],
+        {2: HOH, 3: SINGLE, 4: SINGLE},
+    ),
+    # Line 6 is a stepsibling's grandchild. This known path overrides
+    # code 10 and supplies no shared ancestor for an (H) claim.
+    "5": (
+        [
+            _person(1, 65, 1, 120_000, [2]),
+            _person(2, 88, 8, 20_000, marital=1, spouse=3),
+            _person(3, 86, 10, 20_000, marital=1, spouse=2),
+            _person(4, 60, 10, 20_000, [3]),
+            _person(5, 41, 10, 20_000, [4]),
+            _person(6, 24, 10, parents=[5]),
+        ],
+        [1, 2, 2, 4, 5, 6],
+        {1: SINGLE, 2: "JOINT", 4: SINGLE, 5: SINGLE, 6: SINGLE},
+    ),
+    # The joint return survives. Only the $60,000 parent wins the
+    # individual qualifying-child test for surviving-spouse status.
+    "6": (
+        [
+            _person(1, 60, 1, 60_000, marital=4),
+            _person(2, 55, 12, 30_000, marital=4),
+            _person(3, 18, 5, parents=[1, 2], marital=1, spouse=4),
+            _person(4, 20, 10, marital=1, spouse=3),
+        ],
+        [1, 2, 4, 4],
+        {1: SURVIVING, 2: SINGLE, 4: "JOINT"},
+    ),
+    # Both parents have AGI of 10 + 20 = 30 cents. Lower line wins.
+    "7": (
+        [
+            _person(1, 40, 1, 0.10, SEMP_VAL=0.20, PTOTVAL=0.30),
+            _person(2, 40, 12, 0.10, SS_VAL=0.20, PTOTVAL=0.30),
+            _person(3, 7, 5, parents=[1, 2]),
+        ],
+        [1, 2, 1],
+        {1: HOH, 2: SINGLE},
+    ),
+    # The relative receives $8,250 - $4,500 = $3,750 < $4,125.
+    # A never-married teen gets neither under-15 presumption. An adult
+    # does, and code 10 counts toward head of household.
+    "8a": (
+        [_person(1, 17, 1, 12_000), _person(2, 14, 10, 4_500)],
+        [1, 2],
+        {1: SINGLE, 2: SINGLE},
+    ),
+    "8b": (
+        [_person(1, 17, 2), _person(2, 12, 14)],
+        [1, 2],
+        {1: SINGLE, 2: SINGLE},
+    ),
+    "8c": (
+        [_person(1, 40, 1, 12_000), _person(2, 14, 10, 4_500)],
+        [1, 1],
+        {1: HOH},
+    ),
+    # The missing value falls back to $30,000, above $90,000 / 4.
+    "P2a": (
+        [_person(1, 50, 1, 60_000), _person(2, 78, 8, SS_VAL=30_000, PTOTVAL=None)],
+        [1, 2],
+        {1: SINGLE, 2: SINGLE},
+    ),
+    # The cycles 2 -> 3 -> 2 and 2 -> 3 -> 1 -> 2 lose all four edges.
+    "P2b": (
+        [
+            _person(1, 45, 1, 60_000, [3]),
+            _person(2, 25, 5, parents=[3]),
+            _person(3, 70, 8, 40_000, [2]),
+        ],
+        [1, 2, 3],
+        {1: SINGLE, 2: SINGLE, 3: SINGLE},
+    ),
+    # Two reference people leave code 5 without a parent.
+    "P2c": (
+        [_person(1, 50, 1, 50_000), _person(2, 45, 2, 40_000), _person(3, 17, 5)],
+        [1, 2, 3],
+        {1: SINGLE, 2: SINGLE, 3: SINGLE},
+    ),
+    # Line 2 is a child by pointer and earns $0 despite filing jointly.
+    "P2d": (
+        [
+            _person(1, 60, 1, 60_000, marital=4),
+            _person(2, 18, 5, parents=[1], marital=1, spouse=3),
+            _person(3, 20, 10, 120_000, marital=1, spouse=2),
+        ],
+        [1, 3, 3],
+        {1: SURVIVING, 3: "JOINT"},
+    ),
 }
 
 
 def actual(rows, census=False):
-    frame = pd.DataFrame(rows).fillna(0)
+    frame = pd.DataFrame(rows)
     mode = "census_documented" if census else "policyengine"
     assignments, units = construct_tax_units(frame, year=2024, mode=mode)
     heads = {
@@ -527,3 +681,60 @@ def test_adult_grandniece_only_qualifies_under_household_rule():
         _person(4, 24, 10, 0, [3]),
     ]
     assert actual(rows) == ([1, 2, 3, 1], {1: SINGLE, 2: SINGLE, 3: SINGLE})
+
+
+_INVARIANCE_SETTINGS = settings(
+    max_examples=200,
+    deadline=None,
+    database=None,
+    derandomize=os.environ.get("MICROUNIT_HYPOTHESIS_SWEEP") != "1",
+)
+
+
+@st.composite
+def _person_frames(draw):
+    # Allow missing lines, contradictory pointers, cycles and ambiguous
+    # references. Some draws mix two households in the same frame.
+    n = draw(st.integers(2, 8))
+    pointer = st.integers(-1, n + 1)
+    rows = [
+        _person(
+            i,
+            draw(st.sampled_from([1, 14, 17, 18, 23, 40, 70])),
+            draw(st.sampled_from(list(CPSRelationshipCode))),
+            draw(st.sampled_from([0, 4_500, 5_050, 60_000])),
+            [draw(pointer), draw(pointer)],
+            marital=draw(st.integers(1, 7)),
+            spouse=draw(pointer),
+            disabled=draw(st.booleans()),
+            PH_SEQ=draw(st.sampled_from([1, 1, 1, 2])),
+        )
+        for i in range(1, n + 1)
+    ]
+    return pd.DataFrame(rows)
+
+
+@_INVARIANCE_SETTINGS
+@given(_person_frames(), st.data())
+def test_shuffling_rows_preserves_assignments_and_units(frame, data):
+    order = data.draw(st.permutations(range(len(frame))))
+    assignments, units = construct_tax_units(frame, year=2024)
+    shuffled, shuffled_units = construct_tax_units(frame.iloc[order], year=2024)
+    pd.testing.assert_frame_equal(shuffled, assignments.iloc[order])
+    pd.testing.assert_frame_equal(shuffled_units, units)
+
+
+@_INVARIANCE_SETTINGS
+@given(_person_frames(), st.data())
+def test_order_preserving_line_numbers_preserve_assignments_and_units(frame, data):
+    # Include the missing line n + 1 so a dangling pointer stays dangling.
+    n = len(frame) + 1
+    gaps = data.draw(st.lists(st.integers(1, 20), min_size=n, max_size=n))
+    labels = dict(enumerate(accumulate(gaps), start=1))
+    renamed = frame.copy()
+    for column in ("A_LINENO", "PEPAR1", "PEPAR2", "A_SPOUSE"):
+        renamed[column] = [labels.get(line, line) for line in frame[column]]
+    assignments, units = construct_tax_units(frame, year=2024)
+    relabeled, relabeled_units = construct_tax_units(renamed, year=2024)
+    pd.testing.assert_frame_equal(relabeled, assignments)
+    pd.testing.assert_frame_equal(relabeled_units, units)
