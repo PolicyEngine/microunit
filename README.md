@@ -105,105 +105,137 @@ support calculations.
 
 #### PolicyEngine dependency rules
 
-People aged 18 or older and minors with `A_MARITL` codes 1–6 start
-filing units. Spouses present together share a unit. The first pass checks
-qualifying children by parent pointer, youngest first. A filing parent,
-including a spouse on a joint return, takes precedence over a non-parent.
-A non-parent can claim a qualifying child only if the child is younger
-than at least one filer, unless the child is permanently disabled.
+The model builds one kinship graph per household before assigning anyone.
+`PEPAR1` and `PEPAR2` identify parents, including step and adoptive parents.
+Mutual `A_SPOUSE` pointers identify spouses. The graph ignores self-links and
+missing lines and drops every parent edge on a cycle together. The private
+`dropped_cycles` set records the removed edges.
 
-Only the unit that ultimately contains the reference person can claim by
-relationship code. If conflicting evidence makes the reference person move
-in a cycle, the model uses only pointer claims for the initial units.
+Each `A_EXPRRP` code describes a relationship **to the reference person**.
+Codes 3 and 4 can supply an unambiguous spouse link if the pointers agree
+or are missing. Codes 5 and 8 identify a child and a parent respectively.
+For code 7 the graph inserts an unknown intervening child unless the pointers
+already establish the grandchild path. For code 9 it inserts a shared parent.
+These virtual people supply paths only. They receive no income shares and
+cannot file. Code 11 links a foster child and that child's descendants to the
+reference person, and to none of that person's relatives.
+Codes 12–14 supply no link.
 
-Without a resident parent, a child, grandchild, sibling
-or foster child (codes 5, 7, 9 and 11) can qualify as a child regardless of
-gross income if they meet the age rules, have no spouse in their unit and
-provide at most half their own support. **Only this no-parent branch tests
-a qualifying child's self-support.**
+For a qualifying child, IRC 152(c)(2) includes descendants, siblings,
+stepsiblings and their descendants. For a qualifying relative, the model
+uses the relationships in 152(d)(2)(A)–(G), including ancestors, stepparents,
+a sibling's children, a parent's siblings and the specified in-laws.
+A filer can qualify through a spouse's children. On a joint return the
+relationship to either filer counts.
 
-A remaining filer can claim a relative identified by a parent pointer in
-either direction or by an eligible reference code. Gross income must be
-below the year's limit and that filer must provide **more than half** the
-relative's support. For a married couple, either spouse can establish
-kinship for both. Both must pass the income and support tests for the same
-claimant. The couple stays joint if either spouse meets the qualifying-child
-age test and has a parent pointer to someone in the household. The survey
-does not establish whether they actually file jointly.
+- The model presumes code 10 (other relative) satisfies (A)–(G) when the
+  reference person files and the graph supplies no more specific relationship.
+  It cannot establish a qualifying child or extend kinship to a third person.
+- 152(d)(2)(H) covers any member of the taxpayer's household. The model
+  narrows it to an established relationship outside (A)–(G), because the
+  partner code also covers roommates. The people must share an ancestor, or
+  one person's spouse must share an ancestor with the other person. This
+  includes first cousins and takes precedence over code 10. It leaves out
+  people who share only a descendant, such as co-parents. An (H) dependent
+  never qualifies a filer for head of household or surviving spouse.
 
-#### Children of dependent parents
+#### Choosing a claimant
 
-Under IRC 152(b)(1), a dependent cannot claim anyone. The model resolves
-parents first, including teen parents. A child stays with a filing parent
-if possible. Otherwise, the model checks whether the child qualifies for
-the unit claiming a dependent parent, directly or through that parent.
-When several adults could claim the child, the model gives priority to
-the dependent parent's claimant. If both parents are dependents, it tries
-their claimants in `PEPAR1`, `PEPAR2` order. It does not compare the
-claimants' incomes under IRC 152(c)(4)(A)(ii).
+A qualifying child must be under 19, or a student under 24, and younger
+than at least one filer. Assumed permanent disability waives both age tests.
+The child can provide at most half their own support, except that a filing
+parent identified by pointer claims without that support test. A qualifying
+child has no gross income limit.
 
-The parent can establish qualifying-child kinship under IRC 152(c)(2)
-in three ways.
+Under IRC 152(c)(4) a filing parent identified by pointer or code 5 has
+priority. Among parents filing separately, or among nonparents if no parent
+qualifies, the highest estimated adjusted gross income (AGI) wins. The
+lowest head line breaks an exact tie. The model considers relative claims
+only after all qualifying-child candidates, as required by 152(d)(1)(D).
+Gross income must be strictly below the year's limit and the unit must
+supply **more than half** the relative's support.
 
-- The parent points to a filer, making the child that filer's grandchild.
-- A filer points to the parent, making the child that filer's sibling.
-- The reference person **files** in that unit and the parent's code is 5,
-  7, 8, 9 or 11. These codes identify a grandchild, later descendant,
-  sibling, niece or nephew, or child of a foster child, respectively.
+Spouses present together start a joint unit. The survey cannot establish
+whether they file a substantive joint return. The model keeps them joint
+if either has a qualifying-child relationship to a filer and passes the
+child age test. Otherwise the pair can be claimed together if either spouse
+establishes kinship and both pass the relative income and support tests
+for the same unit.
 
-This kinship counts for `is_related_to_head_or_spouse`. A child who meets
-the age and younger-than-filer rules counts as a qualifying child for
-head-of-household status without a self-support test. If either age rule
-fails, the same kinship can establish a qualifying relative, subject to
-the gross income limit and majority support test.
+The search resolves parent claims first and repeats until assignments stop
+changing. When a filer becomes a dependent, their claims are reconsidered
+among remaining filers under 152(b)(1). In some households no set of claims
+is stable. For example, a grandparent can claim a disabled parent. The parent's
+working child then files and claims the grandparent, which frees the parent to
+file and claim that child, which frees the grandparent again. The model gives
+up the weakest claim whose absence settles the household and records it in the
+private `dropped_claims` list.
+A dependent reference person's codes still describe
+that person. Only a graph path can connect their claimant to another relative.
+An unclaimed person heads a unit even if they would have no filing obligation.
+This lets an independent teen parent claim a child.
 
-#### Remaining minors
-
-If a minor cannot follow a dependent parent, try the final reference
-unit's qualifying-child test by code first. A child under 15 can also
-join that unit with a qualifying-relative code and gross income below
-the limit, regardless of majority support. Otherwise the minor forms a
-separate unit.
-
-With no resident parent, try the reference unit's qualifying-child test
-for codes 5, 7, 9 and 11, including self-support. For other codes, minors
-under 15 join the reference unit if they have no parent pointers. With
-only out-of-household pointers they need a qualifying-relative code and
-gross income below the limit. Only minors without a resident parent use
-the separate ages 15–17 fallback, which requires the full qualifying-relative
-tests. Unclaimed minors form their own units.
+Minors aged 15–17 without a resident parent need the full qualifying-child
+or qualifying-relative tests. When the reference person files, a minor under
+15 with no resident parent, a relative code and gross income below the limit
+can join that unit without the majority support test. A child with code 5, 7,
+9 or 11 who fails the qualifying-child support test cannot.
+A child under 15 with no pointers and no relative code also joins the filing
+reference person's unit. The model marks that child unrelated, and they
+cannot confer head-of-household status.
 
 #### Filing status
 
-Separated heads need a dependent child, including a foster child, for
-`HEAD_OF_HOUSEHOLD`. For `SURVIVING_SPOUSE` the model uses widowed status
-(`A_MARITL=4`) because the death year is unavailable. It requires a
-dependent son, daughter or stepchild of any age, including a qualifying
-relative. A parent pointer to a filer or code 5 when the head is the
-reference person establishes that relationship. A foster child (code 11)
-or a grandchild relationship alone does not qualify.
+The model records each claim's basis internally. A qualifying child or a
+dependent in (A)–(G), including presumed code 10 relatives, can qualify an
+unmarried filer for `HEAD_OF_HOUSEHOLD`. A separated head needs a dependent
+child of their own, including a foster child, under 7703(b).
+
+For `SURVIVING_SPOUSE`, the model assumes a widowed head (`A_MARITL=4`)
+is within the two tax years after the spouse's death because the actual
+year is unknown. It separately tests a resident son, daughter or stepchild
+under 2(a), disregarding the dependent-taxpayer, joint-return and gross
+income bars in 152(b)(1), (b)(2) and (d)(1)(B). The child can file separately
+from the head. A grandchild or foster placement alone cannot qualify.
+A foster relationship to the reference person leaves another head's own
+parent pointer intact.
 
 #### PolicyEngine support estimate
 
-Parent and spouse pointers connect families, as do codes 1–11 to the
-reference person. The model floors money income at zero, splits spouses'
-combined income equally and divides the pool into equal shares. Each member
-pays toward their own share first. Others cover the shortfall in proportion
-to their incomes. Comparisons use integer cents, retaining half-cents for
-spouse splits.
+The model pools money income for each connected family, including code 10.
+It floors each person's `PTOTVAL` at zero and splits married filers' combined
+income equally. With total family income Y and n people, each person's
+estimated support is S = Y / n. A person with income y contributes toward
+their own share first. A unit with income U supplies
+`max(S - y, 0) × U / (Y - y)` when others have income. Comparisons use
+integer cents and preserve half-cents on spouse splits.
 
-Family income includes SSI and public assistance. Without `PTOTVAL`,
-PolicyEngine adds positive `SSI_VAL` and `PAW_VAL` to the fallback income
-(gross income plus positive Social Security). Census keeps the original
-fallback. The no-parent child test excludes both benefits from the child's
-own contribution. A claimant's own SSI and public assistance count toward
-support the claimant provides to others. This applies Publication 501's
-TANF treatment to both benefits as a modeling assumption. The publication
-does not name SSI.
+Without `PTOTVAL`, family income uses the AGI proxy plus positive `SSI_VAL`
+and `PAW_VAL`. For qualifying-child self-support the model excludes SSI
+and public assistance from the child's own contribution. Those benefits
+remain in the pool and count toward support their recipients provide to
+others. Treating SSI like public assistance is an assumption. Census mode
+uses its original income fallback and skips these support calculations.
 
-PolicyEngine omits unrelated adult household members under IRC 152(d)(2)(H)
-because the CPS partner code also covers roommates. It does not model
-multiple-support agreements under IRC 152(d)(3).
+#### Assumptions and limits
+
+- Household membership stands in for residence. Income pooling estimates
+  support without observing spending or multiple-support agreements under
+  152(d)(3). The model does not test who paid to maintain the home, including
+  for separated heads. It can assign several heads of household in one home
+  and can assign that status to a head with no income.
+- Any reported disability flag stands in for permanent and total disability
+  under 22(e)(3). Current enrollment with a full-time flag or high-school
+  or college evidence stands in for the five-month full-time student rule.
+  Code 11 assumes an eligible placement without checking placement records.
+- Gross income sums positive wage, self-employment, farm, interest, dividend,
+  rental, capital gain, unemployment, other, annuity and pension amounts,
+  rounding each component to cents before addition. The AGI proxy adds
+  positive Social Security and combines both filers on a joint return.
+  Losses, deductions and actual taxable amounts can change that ranking.
+- A parent by pointer can claim a child who provides most of their own
+  support. The model never claims the reference person on relationship codes
+  alone. It needs a path of parent pointers and spouse links between them.
 
 ### Input contract
 

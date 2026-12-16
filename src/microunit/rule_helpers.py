@@ -1,47 +1,18 @@
-"""Rules-based helpers for tax-unit construction.
+"""CPS code vocabulary, age tests and the packaged IRC 152(d) income limit.
 
-These helpers encode the federal dependency and filing rules used to assign
-people into tax units: the qualifying-child age test, the
-relationship-to-reference-person tests for qualifying children and qualifying
-relatives, and the qualifying-relative gross income limit (the personal- and
-dependent-exemption amount under IRC 151(d), used by the IRC 152(d)(1)(B)
-gross income test).
+The code helpers describe one person's relationship to the CPS reference
+person. PolicyEngine builds household paths in :mod:`microunit.kinship`.
+A reference code cannot transfer to the unit claiming that reference person.
+Code 10 is a fallback assumption for 152(d)(2)(A)–(G). A more specific path
+such as first cousins takes precedence under (H), with no filing-status credit.
+Code 11 assumes eligible foster placement. Disability flags and enrollment
+are proxies for 22(e)(3) and the five-month student test.
 
-PolicyEngine combines these code tests with parent pointers. Only the final
-reference unit can claim by code. Either spouse can establish kinship for a
-couple, but each must meet the relative income and majority support tests for
-the same claimant. Keep the pair joint if either passes the child age test
-and has a resident parent by pointer. Omit unrelated adults and IRC 152(d)(3)
-multiple-support agreements.
-
-Filing parents take priority. Among other eligible adults, the model favors
-the dependent parent's claimant without comparing incomes under IRC
-152(c)(4)(A)(ii). The parent can establish kinship by a pointer to or from
-a filer, or by code 5, 7, 8, 9 or 11 if the reference person is a filer.
-This kinship counts for relatedness and head of household. A non-parent's
-qualifying child must be younger than a filer unless permanently disabled.
-If the age rules fail, check relative income and majority support instead.
-
-Minors who cannot follow a dependent parent can still join the final reference
-unit by qualifying-child code or, under 15, with a qualifying-relative code
-and gross income below the limit. Only the no-parent branch uses the ages
-15–17 relative fallback or checks qualifying-child self-support. The model
-excludes SSI and public assistance from that contribution but counts the
-claimant's own benefits toward support they provide, extending Publication
-501's TANF treatment to SSI, which it does not name.
-
-For surviving-spouse status, a widowed head needs a dependent son, daughter
-or stepchild of any age by pointer to a filer or code 5 for a reference head.
-Foster children and a grandchild relationship alone do not qualify.
-
-The CPS relationship codes mirror the Census ``A_EXPRRP`` recode used in the
-ASEC. Consumers that start from a different relationship coding (for example
-ACS ``RELSHIPP``) are expected to map onto these codes before calling
-:func:`microunit.construct_tax_units`.
-
-The gross income limit is read from package data
-(``data/dependent_gross_income_limit.yaml``) so the package is self-contained
-and does not depend on ``policyengine-us`` being installed.
+Tax-unit construction ranks qualifying-child claims by filing parent,
+estimated AGI and head line before testing relative support. It preserves
+the direct filing parent's self-support exception and the reverse-code
+limit. See the README for the joint-return, support and widowhood assumptions.
+Map non-CPS relationships to A_EXPRRP before calling construct_tax_units.
 """
 
 from __future__ import annotations
