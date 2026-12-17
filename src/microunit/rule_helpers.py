@@ -1,20 +1,17 @@
-"""Rules-based helpers for tax-unit construction.
+"""CPS code vocabulary, age tests and the packaged IRC 152(d) income limit.
 
-These helpers encode the federal dependency and filing rules used to assign
-people into tax units: the qualifying-child age test, the
-relationship-to-reference-person tests for qualifying children and qualifying
-relatives, and the qualifying-relative gross income limit (the personal- and
-dependent-exemption amount under IRC 151(d), used by the IRC 152(d)(1)(B)
-gross income test).
+The code helpers describe one person's relationship to the CPS reference
+person. PolicyEngine builds household paths in :mod:`microunit.kinship`.
+A reference code cannot transfer to the unit claiming that reference person.
+Code 10 is a fallback assumption for 152(d)(2)(A)–(G). A more specific path
+such as first cousins takes precedence under (H), with no filing-status credit.
+Code 11 assumes eligible foster placement. Disability flags and enrollment
+are proxies for 22(e)(3) and the five-month student test.
 
-The CPS relationship codes mirror the Census ``A_EXPRRP`` recode used in the
-ASEC. Consumers that start from a different relationship coding (for example
-ACS ``RELSHIPP``) are expected to map onto these codes before calling
-:func:`microunit.construct_tax_units`.
-
-The gross income limit is read from package data
-(``data/dependent_gross_income_limit.yaml``) so the package is self-contained
-and does not depend on ``policyengine-us`` being installed.
+Tax-unit construction ranks qualifying-child claims by filing parent,
+estimated AGI and head line, ahead of qualifying-relative claims.
+See the README for the joint-return, support and widowhood assumptions.
+Map non-CPS relationships to A_EXPRRP before calling construct_tax_units.
 """
 
 from __future__ import annotations
@@ -111,6 +108,7 @@ def reference_relationship_allows_qualifying_child(
 def reference_relationship_allows_qualifying_relative(
     relationship_code: int | None,
 ) -> bool:
+    """Check the reference-person code only. Parent pointers are checked separately."""
     relationship = _relationship_from_code(relationship_code)
     return relationship in REFERENCE_QUALIFYING_RELATIVE_CODES
 
