@@ -140,8 +140,8 @@ relationship to either filer counts.
   The graph shows it when a path goes up any number of parents and then down
   any number of children, with a spouse link allowed at the start, at the top
   and at the end. That relationship then decides, even when it falls outside
-  (A)–(G). Code 10 cannot establish a qualifying child or extend kinship to a
-  third person.
+  (A)–(G). Code 10 alone cannot establish a qualifying child or extend
+  kinship to a third person.
 - The codes describe people to the reference person. No unit can claim the
   reference person, or a couple that includes them, unless a path of parent
   pointers and spouse links connects one of the claimants to the reference
@@ -173,8 +173,9 @@ qualifying-child candidates, as required by 152(d)(1)(D). Gross income must
 be strictly below the year's limit and the unit must supply **more than
 half** the relative's support.
 
-Spouses present together start a joint unit. The survey cannot establish
-whether they file a substantive joint return. The model keeps them joint
+Spouses linked in the graph start a joint unit only when both have
+`A_MARITL` 1 or 2. The survey cannot establish whether they file a
+substantive joint return. The model keeps them joint
 if either spouse has a qualifying-child relationship to a filing unit and
 passes both child age tests for that unit, regardless of self-support.
 Otherwise the pair can be claimed together if either spouse establishes
@@ -211,29 +212,34 @@ and they cannot confer head-of-household status.
 
 #### Filing status
 
-The model records each claim's basis internally. A couple files `JOINT`.
-A separated head files as `HEAD_OF_HOUSEHOLD` with a dependent child,
-stepchild or foster child of their own under 7703(b), and `SEPARATE` otherwise.
+The model records each claim's basis internally. An unclaimed couple files `JOINT`.
+A separated head (`A_MARITL=6`) with a spouse link in the graph files as
+`SEPARATE` because a resident spouse rules out living apart under 7703(b).
+Without a spouse link, a separated head files as `HEAD_OF_HOUSEHOLD` if they
+claim a child, stepchild or foster child of their own. Otherwise they file
+as `SEPARATE`.
 
 For `SURVIVING_SPOUSE`, the model assumes a widowed head (`A_MARITL=4`)
 is within the two tax years after the spouse's death because the actual
-year is unknown. It separately tests a resident son, daughter or stepchild
-under 2(a), disregarding the dependent-taxpayer, joint-return and gross
+year is unknown. It tests each resident son, daughter or stepchild under
+2(a), disregarding only the dependent-taxpayer, joint-return and gross
 income bars in 152(b)(1), (b)(2) and (d)(1)(B). The child can file separately
 from the head. The restriction on claiming the reference person does not
 apply to this test. If the child passes the qualifying-child tests for any
 filing unit, only the unit that 152(c)(4) ranks first can count the child.
-Otherwise the head must supply more than half the child's support.
+Otherwise the head must supply more than half the child's support. A child
+whose own unit files `JOINT` can count only through this support test because
+152(c) retains its own joint-return condition.
 A grandchild or foster placement alone cannot qualify.
 A foster relationship to the reference person leaves another head's own
 parent pointer intact.
 
-For all remaining heads, a dependent in (A)–(G), including a presumed
-code 10 relative or a foster child, qualifies the head for
-`HEAD_OF_HOUSEHOLD`. A qualifying child outside (A)–(G), such as a sibling's
-grandchild, does not count. A minor assigned by the under-15 presumption
-counts only with a relative code (5, 7, 8, 9, 10 or 11). An (H) dependent
-never counts. Other heads file as `SINGLE`.
+For all remaining heads, any dependent claimed as a qualifying child under
+152(c) confers `HEAD_OF_HOUSEHOLD` status under 2(b)(1)(A), even a sibling's
+grandchild outside (A)–(G). Dependents in (A)–(G), including presumed code 10
+relatives and foster children, also count. A minor assigned by the under-15
+presumption counts only with a relative code (5, 7, 8, 9, 10 or 11). An (H)
+dependent never counts. Other heads file as `SINGLE`.
 
 #### PolicyEngine support estimate
 
@@ -268,7 +274,9 @@ and skips these support calculations.
 - Gross income sums positive wage, self-employment, farm, interest, dividend,
   rental, capital gain, unemployment, other, annuity and pension amounts. The
   AGI proxy adds positive Social Security and combines both filers on a joint
-  return. Both round each component to cents before addition.
+  return. For both estimates, the model rounds each component to cents
+  using the shortest decimal that reads back as the same float (`repr`),
+  with ties to even, then sums the integer cents.
   Losses, deductions and actual taxable amounts can change that ranking.
 - A parent by pointer can claim a child who provides most of their own
   support. A minor under 15 can join an adult reference person's unit without
@@ -278,6 +286,11 @@ and skips these support calculations.
 
 Required CPS columns (raises `KeyError` if missing): `PH_SEQ`, `A_LINENO`,
 `A_AGE`, `A_MARITL`, `A_SPOUSE`, `PEPAR1`, `PEPAR2`, `A_EXPRRP`.
+
+PolicyEngine assigns unit IDs (`TAX_ID`) by household ID (`PH_SEQ`) and
+then by the lowest line number (`A_LINENO`) in each unit. It compares both
+as integers, even when supplied as strings. Renumbering lines without
+changing their order preserves unit IDs.
 
 Optional evidence columns (used when present, safely defaulted otherwise):
 income components (`WSAL_VAL`, `SEMP_VAL`, `FRSE_VAL`, `INT_VAL`, `DIV_VAL`,

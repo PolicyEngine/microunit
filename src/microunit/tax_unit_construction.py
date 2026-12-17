@@ -5,7 +5,7 @@ children it ranks filing parents first, then estimated AGI, then head line.
 Only remaining people can be qualifying relatives. Code 10 presumes an
 (A)–(G) relative unless a path establishes otherwise. Section 152(d)(2)(H)
 requires established kinship and never confers filing status. A qualifying
-child outside (A)–(G) cannot confer head-of-household status either.
+child can confer head-of-household status even outside (A)–(G).
 
 The support proxy pools connected families' nonnegative money incomes,
 splits spouses' income equally and allocates each shortfall proportionally.
@@ -24,6 +24,7 @@ Census mode has its own assignment logic and skips support calculations.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any
 
 import numpy as np
@@ -155,7 +156,19 @@ _GROSS_COMPONENTS = (
 
 
 def _positive_cents(person: pd.DataFrame, column: str) -> np.ndarray:
-    return np.rint(_positive_series(person, column) * 100).astype(np.int64)
+    if column not in person:
+        return np.zeros(len(person), dtype=np.int64)
+    values = _positive_series(person, column)
+    scaled = values * 100
+    rounded = np.rint(scaled)
+    cents = rounded.astype(np.int64)
+    # Allow for both conversion to float and multiplication by 100.
+    # Only values within two floating-point steps of a half cent need repr.
+    near_half = np.abs(scaled - rounded) >= 0.5 - 2 * np.spacing(scaled)
+    for i in np.flatnonzero(near_half):
+        amount = Decimal(repr(float(values[i])))
+        cents[i] = int((amount * 100).to_integral_value(rounding=ROUND_HALF_EVEN))
+    return cents
 
 
 def _gross_income_cents(person: pd.DataFrame) -> np.ndarray:
@@ -728,14 +741,18 @@ class _DependencyRules:
         for key, other in self.units.items():
             if key == unit.key:
                 continue
+            # Section 152(c) keeps its own joint-return condition. A child
+            # who files jointly can count only through majority support.
+            files_jointly = key in filers and other.spouse_index is not None
+            child_claimants = set() if files_jointly else filers - {key}
             for x in other.claimant_lines:
                 if not self.graph.child(head, x):
                     continue
-                # Rank this child individually, even on a joint return or
-                # when the reference-person restriction bars an actual claim.
+                # Rank each child even when the reference-person restriction
+                # bars an ordinary claim.
                 candidates = (
                     claim
-                    for k in filers - {key}
+                    for k in child_claimants
                     if (claim := self._child_claim(key, x, self.units[k]))
                 )
                 winner = max(candidates, key=self._rank, default=None)
@@ -787,20 +804,18 @@ def _determine_final_assignments_for_household_policyengine(
         if unit.spouse_index is not None:
             status = "JOINT"
         elif graph.by_line[head].marital_status == 6:
-            # 7703(b) requires the separated head's own dependent child.
-            has_child = any(
+            # A resident spouse rules out living apart under 7703(b).
+            qualifies = head not in graph.spouses and any(
                 graph.child(head, p.line_no) or (head, p.line_no) in graph.foster
                 for p in members
             )
-            status = "HEAD_OF_HOUSEHOLD" if has_child else "SEPARATE"
+            status = "HEAD_OF_HOUSEHOLD" if qualifies else "SEPARATE"
         elif rules.surviving_spouse(unit, claims):
             status = "SURVIVING_SPOUSE"
         elif any(
-            related[p.index]
-            and (
-                p.line_no in graph.qr[head]
-                or bases[p.index] in {"code10_qr", "under_15"}
-            )
+            # All 152(c) claims count. Exclude only (H) claims and
+            # unrelated minors placed by the under-15 presumption.
+            related[p.index] and bases[p.index] != "graph_qr_h"
             for p in members
         ):
             status = "HEAD_OF_HOUSEHOLD"
@@ -945,6 +960,10 @@ def construct_tax_units(
 
     original_index = person.index
     person = _precompute_tax_unit_inputs(person.reset_index(drop=True), mode)
+    if mode == POLICYENGINE_MODE:
+        # Group and number units using the same integer IDs as the graph.
+        person["PH_SEQ"] = person["PH_SEQ"].astype(np.int64)
+        person["A_LINENO"] = person["A_LINENO"].astype(np.int64)
     person_assignments = pd.DataFrame(index=original_index)
     unit_key_records: list[tuple] = []
     unit_filing_records: list[str] = []

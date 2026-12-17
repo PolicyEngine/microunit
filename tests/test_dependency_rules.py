@@ -169,20 +169,22 @@ def test_one_joint_claim_uses_both_incomes_and_the_older_filers_age():
 
 
 def test_joint_protection_and_individual_support_without_a_pointer():
-    # $21,000 exceeds half the $40,000 share even though the spouse split
-    # would give $10,500. Child age protects the couple in either case.
+    # Child age protects the couple's joint return. The child contributes
+    # $21,000 individually. After the spouse split, the parent supplies
+    # ($40,000 - $10,500) * 99 / 109.5 > $20,000 for the support test.
     rows = [
         _person(1, 60, 1, 99_000, marital=4),
         _person(2, 18, 5, marital=1, spouse=3, PTOTVAL=21_000),
         _person(3, 22, 10, marital=1, spouse=2),
     ]
+    assert not _rules(rows)._passes_self_support(2)
     assert actual(rows) == ([1, 3, 3], {1: SURVIVING, 3: "JOINT"})
-    # With both spouses earning $0 gross, the parent supplied a majority
-    # above. A high-earning spouse now rules out that route. Only the
-    # child's unsplit $0 contribution permits the qualifying-child route.
+    # The child now contributes $0 individually, but files jointly. The
+    # spouse split covers $60,000 of $73,000, ruling out majority support.
     rows[1]["PTOTVAL"] = 0
     rows[2].update(WSAL_VAL=120_000, PTOTVAL=120_000)
-    assert actual(rows) == ([1, 3, 3], {1: SURVIVING, 3: "JOINT"})
+    assert _rules(rows)._passes_self_support(2)
+    assert actual(rows) == ([1, 3, 3], {1: SINGLE, 3: "JOINT"})
 
 
 def test_grandchild_insertion_preserves_pointers_and_skips_redundant_edges():
@@ -266,10 +268,22 @@ def test_blank_total_uses_rounded_components_and_positive_transfers_per_row():
     assert rules.rows[2].claimant_income == 357
 
 
-def test_separated_stepparent_can_count_their_spouses_dependent_child():
+def test_gross_income_rounds_each_decimal_component_before_adding():
+    # The last wage is just above a half cent, so it rounds up despite
+    # the even cent below it. The first two rows have exact decimal ties.
+    frame = pd.DataFrame(
+        {
+            "WSAL_VAL": [1.015, 1.005, 1.0050000000000001],
+            "SEMP_VAL": [1.015, 1.005, 0],
+        }
+    )
+    assert tax.estimate_dependent_gross_income(frame).tolist() == [2.04, 2.00, 1.01]
+
+
+def test_separated_stepparent_claims_child_and_files_separately():
     rows = [
         _person(1, 45, 1, 60_000, spouse=2, marital=6),
         _person(2, 43, 4, 30_000, spouse=1, marital=6),
         _person(3, 17, 12, parents=[2]),
     ]
-    assert actual(rows) == ([1, 2, 1], {1: HOH, 2: "SEPARATE"})
+    assert actual(rows) == ([1, 2, 1], {1: "SEPARATE", 2: "SEPARATE"})

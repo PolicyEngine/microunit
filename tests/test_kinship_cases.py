@@ -136,7 +136,7 @@ def _competing_parents(parent, sibling, other_parent):
 CASES = {
     # Line 2 takes line 3 as filing parent. The baby supplies $0 <= $90,000 / 8,
     # and line 1's $60,000 beats line 2's $30,000. The baby is a sibling's
-    # grandchild, outside (A)–(G), so this child claim leaves line 1 SINGLE.
+    # grandchild, outside (A)–(G), but qualifies line 1 for HOH under 152(c).
     "A": (
         [
             _person(1, 40, 1, 60_000),
@@ -145,7 +145,7 @@ CASES = {
             _person(4, 1, 10, 0, [3]),
         ],
         [1, 2, 2, 1],
-        {1: SINGLE, 2: HOH},
+        {1: HOH, 2: HOH},
     ),
     # Line 1 supplies $91,000 / 5 * 60 / 91 = $12,000 > $9,100 for line 2.
     # The 20-year-old is older than 19 and a qualifying grandchild of 5.
@@ -396,8 +396,8 @@ CASES = {
         [1, 2, 2, 4, 5, 6],
         {1: SINGLE, 2: "JOINT", 4: SINGLE, 5: SINGLE, 6: SINGLE},
     ),
-    # The joint return survives. Only the $60,000 parent wins the
-    # individual qualifying-child test for surviving-spouse status.
+    # Line 3 files jointly. Of their $22,500 share, line 1 pays $15,000
+    # and line 2 pays $7,500. Only line 1 supplies a majority.
     "6": (
         [
             _person(1, 60, 1, 60_000, marital=4),
@@ -458,7 +458,8 @@ CASES = {
         [1, 2, 3],
         {1: SINGLE, 2: SINGLE, 3: SINGLE},
     ),
-    # Line 2 is a child by pointer and earns $0 despite filing jointly.
+    # Line 2 files jointly. The spouse split covers the full $60,000
+    # share, leaving no support for line 1 to supply.
     "P2d": (
         [
             _person(1, 60, 1, 60_000, marital=4),
@@ -466,7 +467,7 @@ CASES = {
             _person(3, 20, 10, 120_000, marital=1, spouse=2),
         ],
         [1, 3, 3],
-        {1: SURVIVING, 3: "JOINT"},
+        {1: SINGLE, 3: "JOINT"},
     ),
 }
 
@@ -507,9 +508,114 @@ def test_cycle_resolution_is_independent_of_starting_row(name):
         assert actual([rows[i] for i in order]) == (expected, statuses)
 
 
-def test_surviving_spouse_disregards_childs_joint_return():
-    # At 18, the child and spouse stay joint. For section 2(a) the child
-    # still qualifies with $0 <= $60,000 / 6 of own support.
+def _assert_units(frame, ids, roles, statuses):
+    assignments, units = construct_tax_units(frame, year=2024)
+    assert assignments.TAX_ID.tolist() == ids
+    assert assignments.tax_unit_role_input.str.decode("ascii").tolist() == roles
+    assert units.TAX_ID.tolist() == list(range(1, len(statuses) + 1))
+    assert units.filing_status_input.str.decode("ascii").tolist() == statuses
+
+
+def test_siblings_grandchild_qualifies_head_by_child_claim():
+    _assert_units(
+        pd.DataFrame(CASES["A"][0]),
+        [1, 2, 2, 1],
+        ["HEAD", "HEAD", "DEPENDENT", "DEPENDENT"],
+        [HOH, HOH],
+    )
+
+
+def test_joint_child_without_majority_support_cannot_qualify_widowed_parent():
+    # The joint return bars the child claim. Line 3 supplies only
+    # ($60,000 - $30,000) * 120 / 150 = $24,000 of line 1's $60,000 share.
+    frame = pd.DataFrame(
+        [
+            _person(1, 18, 1, 30_000, marital=1, spouse=2),
+            _person(2, 25, 4, 30_000, marital=1, spouse=1),
+            _person(3, 55, 8, 120_000, marital=4),
+        ]
+    )
+    _assert_units(frame, [1, 1, 2], ["HEAD", "SPOUSE", "HEAD"], ["JOINT", SINGLE])
+
+
+def test_widowed_parents_compete_for_nonjoint_reference_child():
+    # Neither parent can claim the reference person as a dependent. For
+    # survivor status, line 3 wins by AGI even though line 2 pays a majority.
+    rows = [
+        _person(1, 18, 1),
+        _person(2, 55, 8, 30_000, marital=4, PTOTVAL=60_000),
+        _person(3, 54, 8, 60_000, marital=4, PTOTVAL=30_000),
+    ]
+    assert actual(rows) == ([1, 2, 3], {1: SINGLE, 2: SINGLE, 3: SURVIVING})
+
+
+@pytest.mark.parametrize(
+    ("wages", "benefit", "ids", "statuses"),
+    [
+        pytest.param(10_000.09, "10000.095", [1, 2, 2], [SINGLE, HOH], id="up"),
+        pytest.param(10_000.08, "10000.085", [1, 2, 1], [HOH, SINGLE], id="down"),
+    ],
+)
+def test_social_security_half_cents_round_to_even(wages, benefit, ids, statuses):
+    # $10,000.095 rounds to $10,000.10. At $10,000.085 the rounded AGIs
+    # tie at $10,000.08, so line 1 wins.
+    frame = pd.DataFrame(
+        [
+            _person(1, 40, 1, wages),
+            _person(2, 41, 12),
+            _person(3, 7, 5, parents=[1, 2]),
+        ]
+    ).drop(columns="PTOTVAL")
+    frame["SS_VAL"] = ["0", benefit, "0"]
+    _assert_units(frame, ids, ["HEAD", "HEAD", "DEPENDENT"], statuses)
+    # Census ranks the unrounded dollars, so line 2 wins in both cases.
+    assert actual(frame, census=True) == ([1, 2, 2], {1: SINGLE, 2: HOH})
+
+
+@pytest.mark.parametrize("spouses", [(2, 1), (0, 0)], ids=["pointers", "code"])
+def test_separated_stepparent_with_resident_spouse_keeps_child(spouses):
+    # Line 1 wins among three parents by AGI. The resident spouse link
+    # rules out HOH even when only code 4 establishes that link.
+    frame = pd.DataFrame(
+        [
+            _person(1, 45, 1, 60_000, marital=6, spouse=spouses[0]),
+            _person(2, 43, 4, 30_000, marital=6, spouse=spouses[1]),
+            _person(3, 17, 12, parents=[2, 4]),
+            _person(4, 45, 12, 40_000),
+        ]
+    )
+    _assert_units(
+        frame,
+        [1, 2, 1, 3],
+        ["HEAD", "HEAD", "DEPENDENT", "HEAD"],
+        ["SEPARATE", "SEPARATE", SINGLE],
+    )
+
+
+def test_string_line_renumbering_preserves_unit_ids_and_status_order():
+    for line in ("9", "10"):
+        frame = pd.DataFrame(
+            [
+                _person("2", 40, 2, 60_000),
+                _person(line, 45, 14, 30_000, marital=6),
+            ]
+        )
+        _assert_units(frame, [1, 2], ["HEAD", "HEAD"], [SINGLE, "SEPARATE"])
+        _assert_units(frame.iloc[::-1], [2, 1], ["HEAD", "HEAD"], [SINGLE, "SEPARATE"])
+
+
+def test_string_household_ids_sort_numerically():
+    frame = pd.DataFrame(
+        [
+            _person(1, 45, 2, 30_000, marital=6, PH_SEQ="10"),
+            _person(1, 40, 2, 60_000, PH_SEQ="2"),
+        ]
+    )
+    _assert_units(frame, [2, 1], ["HEAD", "HEAD"], [SINGLE, "SEPARATE"])
+
+
+def test_surviving_spouse_can_count_joint_child_with_majority_support():
+    # The child files jointly. Line 1 covers the child's full $20,000 share.
     rows = [
         _person(1, 60, 1, 60_000, marital=4),
         _person(2, 18, 5, marital=1, spouse=3),

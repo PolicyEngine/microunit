@@ -1199,7 +1199,7 @@ def test_only_final_reference_unit_claims_relatives_by_code():
 def test_grandchild_follows_dependent_teen_to_nonreference_grandparent():
     # Line 2 claims their child 3. Line 4 supplies $0 <= $22,500 / 2 and
     # line 1 wins the child claim by AGI ($60,000 > $30,000). A sibling's
-    # grandchild falls outside (A)–(G), so only line 2 qualifies for HOH.
+    # grandchild counts under 152(c), so both heads qualify for HOH.
     income = [60_000, 30_000, 0, 0]
     person = _person_fixture(
         A_AGE=[40, 45, 16, 1],
@@ -1211,7 +1211,7 @@ def test_grandchild_follows_dependent_teen_to_nonreference_grandparent():
 
     result = _by_line(person)
     assert [result[i][0] for i in person.A_LINENO] == [1, 2, 2, 1]
-    assert (result[1][3], result[2][3]) == ("SINGLE", "HEAD_OF_HOUSEHOLD")
+    assert (result[1][3], result[2][3]) == ("HEAD_OF_HOUSEHOLD", "HEAD_OF_HOUSEHOLD")
 
 
 def test_sibling_follows_shared_dependent_parent_outside_reference_family():

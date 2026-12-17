@@ -4,9 +4,11 @@ Each class includes its minimized examples and the first original household.
 The hub-*-19027 cases are the one household on which the round-9 package
 still differed from the oracle over 20,000 seeds: a parent by pointer who is
 also a descendant of the claimant's stepsibling.
-The expected outcomes follow the adjudicators, including the shared ancestors
-missed by the oracle in classes 14–17. In both versions of seed 3693, line 6
-claims both 4 and 5 under (H). All dependents in these cases are related.
+The expected outcomes include the shared ancestors missed by the oracle in
+classes 14–17. In both versions of seed 3693, line 6 claims both 4 and 5
+under (H). All dependents in these cases are related. Filing statuses reflect
+support for a child filing jointly in class 5, qualifying children outside
+(A)–(G) in classes 6 and 18, and a separated head's resident spouse in class 24.
 """
 
 import pandas as pd
