@@ -4,17 +4,20 @@ PolicyEngine builds a kinship graph before assignment. Among qualifying
 children it ranks filing parents first, then estimated AGI, then head line.
 Only remaining people can be qualifying relatives. Code 10 presumes an
 (A)–(G) relative unless a path establishes otherwise. Section 152(d)(2)(H)
-requires established kinship and never confers filing status.
+requires established kinship and never confers filing status. A qualifying
+child outside (A)–(G) cannot confer head-of-household status either.
 
 The support proxy pools connected families' nonnegative money incomes,
 splits spouses' income equally and allocates each shortfall proportionally.
 A child's own contribution excludes SSI and public assistance. A direct
 pointer to a filing parent skips the self-support test, and a reversed
-code alone cannot make the reference person a dependent.
+code alone cannot make the reference person a dependent. A resident parent
+identified by code or pointer rules out the under-15 presumption.
 
-A child-age spouse related as a qualifying child to a filer keeps the
-couple joint. Widowed status proxies for the death-year window. Section
-2(a) tests sons, daughters and stepchildren separately from ordinary claims.
+A couple stays joint if either spouse passes the qualifying-child relationship
+and both age tests for a filing unit, regardless of support. Widowed status
+proxies for the death-year window. Section 2(a) tests sons, daughters and
+stepchildren separately, even when ordinary claims on them are barred.
 Census mode has its own assignment logic and skips support calculations.
 """
 
@@ -471,14 +474,6 @@ def _family_support_inputs(
     return income, families
 
 
-def _child_age_test(person: _HouseholdPerson) -> bool:
-    return qualifying_child_age_test(
-        age=person.age,
-        is_full_time_student=person.is_full_time_student,
-        is_permanently_disabled=person.is_permanently_disabled,
-    )
-
-
 @dataclass(frozen=True)
 class _Claim:
     target: tuple
@@ -622,15 +617,22 @@ class _DependencyRules:
         total, size = self.families[x]
         return 2 * size * self.rows[x].own_support_income <= total
 
-    def _child_claim(self, target: tuple, x: int, unit: _BaseTaxUnit) -> _Claim | None:
+    def _child_relationship_and_age(self, x: int, unit: _BaseTaxUnit) -> bool:
+        """The same child must pass both tests, possibly through different filers."""
         p = self.rows[x]
         filers = unit.claimant_lines
-        if not _child_age_test(p) or not any(x in self.graph.qc[a] for a in filers):
+        if not any(x in self.graph.qc[a] for a in filers):
+            return False
+        return p.is_permanently_disabled or (
+            qualifying_child_age_test(p.age, p.is_full_time_student)
+            and any(p.age < self.rows[a].age for a in filers)
+        )
+
+    def _child_claim(self, target: tuple, x: int, unit: _BaseTaxUnit) -> _Claim | None:
+        if not self._child_relationship_and_age(x, unit):
             return None
-        if not p.is_permanently_disabled and all(
-            p.age >= self.rows[a].age for a in filers
-        ):
-            return None
+        p = self.rows[x]
+        filers = unit.claimant_lines
         # A parent by pointer claims without the 152(c)(1)(D) self-support
         # test. Every other route applies it, a dependent parent's child included.
         if any((a, x) in self.graph.pointers for a in filers):
@@ -670,7 +672,7 @@ class _DependencyRules:
             p.age >= 15
             or ref not in unit.claimant_lines
             or not self.rows[ref].starts_base_unit
-            or any((a, x) in self.graph.pointers for a in p.parent_lines)
+            or any(parent in self.rows for parent in self.graph.parents[x])
         ):
             return False
         if reference_relationship_allows_qualifying_relative(p.relationship_code):
@@ -700,13 +702,10 @@ class _DependencyRules:
                 if other == key:
                     continue
                 if len(members) == 2 and any(
-                    _child_age_test(self.rows[i]) and i in self.graph.qc[a]
-                    for i in members
-                    for a in unit.claimant_lines
+                    self._child_relationship_and_age(i, unit) for i in members
                 ):
                     # Kinship and child age suffice, even without support.
                     keep_joint_if_filing[key].add(other)
-                    continue
                 if not self.graph.can_claim(unit.claimant_lines, members):
                     continue
                 if len(members) == 1 and (child := self._child_claim(key, x, unit)):
@@ -730,15 +729,13 @@ class _DependencyRules:
             if key == unit.key:
                 continue
             for x in other.claimant_lines:
-                if not self.graph.child(head, x) or not self.graph.can_claim(
-                    unit.claimant_lines, (x,)
-                ):
+                if not self.graph.child(head, x):
                     continue
-                # Rank this child individually, even on a joint return.
+                # Rank this child individually, even on a joint return or
+                # when the reference-person restriction bars an actual claim.
                 candidates = (
                     claim
                     for k in filers - {key}
-                    if self.graph.can_claim(self.units[k].claimant_lines, (x,))
                     if (claim := self._child_claim(key, x, self.units[k]))
                 )
                 winner = max(candidates, key=self._rank, default=None)
@@ -798,7 +795,14 @@ def _determine_final_assignments_for_household_policyengine(
             status = "HEAD_OF_HOUSEHOLD" if has_child else "SEPARATE"
         elif rules.surviving_spouse(unit, claims):
             status = "SURVIVING_SPOUSE"
-        elif any(related[p.index] and bases[p.index] != "graph_qr_h" for p in members):
+        elif any(
+            related[p.index]
+            and (
+                p.line_no in graph.qr[head]
+                or bases[p.index] in {"code10_qr", "under_15"}
+            )
+            for p in members
+        ):
             status = "HEAD_OF_HOUSEHOLD"
         else:
             status = "SINGLE"

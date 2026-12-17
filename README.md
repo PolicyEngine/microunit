@@ -112,10 +112,11 @@ and missing lines.
 
 Each `A_EXPRRP` code describes a relationship **to the reference person**.
 Codes 3 and 4 can supply an unambiguous spouse link if the pointers agree or
-are missing. Codes 5 and 8 identify a child and a parent respectively. For
-code 9 the graph inserts a shared parent. It combines these edges with the
-pointers, then drops every parent edge on a cycle together and records them
-in the private `dropped_cycles` set. For code 7 it then inserts an unknown
+are missing. Codes 5 and 8 identify a child and a parent respectively.
+Use one virtual parent for the reference person and every code-9 person in the household.
+The graph combines these edges with the pointers, then drops all parent
+edges on cycles together and records them in the private `dropped_cycles`
+set. For code 7 it then inserts an unknown
 intervening child, unless the remaining edges already establish the
 grandchild path or the insertion would close a cycle. These virtual people
 supply paths. They receive no income shares and cannot file. A household
@@ -124,9 +125,12 @@ links a foster child and that child's descendants to the reference person,
 and to none of that person's relatives. Codes 12–14 supply no link.
 
 For a qualifying child, IRC 152(c)(2) includes descendants, siblings,
-stepsiblings and their descendants. For a qualifying relative, the model
-uses the relationships in 152(d)(2)(A)–(G), including ancestors, stepparents,
-a sibling's children, a parent's siblings and the specified in-laws.
+stepsiblings and their descendants.
+A stepsibling relationship requires four distinct people on the child–parent–spouse–child path.
+A path through a stepsibling to their descendants never returns to that parent.
+For a qualifying relative, the model uses the relationships in
+152(d)(2)(A)–(G), including ancestors, stepparents, a sibling's children,
+a parent's siblings and the specified in-laws.
 A filer can qualify through a spouse's children. On a joint return the
 relationship to either filer counts.
 
@@ -145,8 +149,10 @@ relationship to either filer counts.
   narrows it to an established relationship outside (A)–(G), because the
   partner code also covers roommates. The people must share an ancestor, or
   one person's spouse must share an ancestor with the other person. This
-  includes first cousins and takes precedence over code 10. It leaves out
-  people who share only a descendant, such as co-parents. An (H) dependent
+  includes first cousins and takes precedence over code 10. Spouses filing
+  separately must share an ancestor independently of their spouse link to
+  qualify through (H). This test leaves out people who share only a
+  descendant, such as co-parents. An (H) dependent
   never qualifies a filer for head of household or surviving spouse.
 
 #### Choosing a claimant
@@ -168,10 +174,11 @@ half** the relative's support.
 
 Spouses present together start a joint unit. The survey cannot establish
 whether they file a substantive joint return. The model keeps them joint
-if either has a qualifying-child relationship to a filer and passes the
-child age test. Otherwise the pair can be claimed together if either spouse
-establishes kinship and both pass the relative income and support tests
-for the same unit.
+if either spouse has a qualifying-child relationship to a filing unit and
+passes both child age tests for that unit, regardless of self-support.
+Otherwise the pair can be claimed together if either spouse establishes
+kinship and both pass the relative income and support tests for the same
+unit.
 
 A dependent can't claim anyone under 152(b)(1), so the model looks for a stable
 set of filers. A set is stable when no filer in it can be claimed by another
@@ -195,29 +202,37 @@ Minors aged 15–17 without a resident parent need the full qualifying-child
 or qualifying-relative tests. When a reference person who is at least 18 or
 has ever married files, a minor under 15 with no resident parent, a relative
 code and gross income below the limit can join that unit without the
-majority support test. A child with code 5, 7, 9 or 11 who fails the
-qualifying-child support test cannot. A child under 15 with no pointers and
+majority support test. A parent established by code 5 counts as a resident
+parent. A child with code 5, 7, 9 or 11 who fails the qualifying-child
+support test cannot use this presumption. A child under 15 with no pointers and
 no relative code also joins that unit. The model marks that child unrelated,
 and they cannot confer head-of-household status.
 
 #### Filing status
 
-The model records each claim's basis internally. A qualifying child or a
-dependent in (A)–(G), including presumed code 10 relatives, can qualify an
-unmarried filer for `HEAD_OF_HOUSEHOLD`. A separated head needs a dependent
-child of their own, including a foster child, under 7703(b).
+The model records each claim's basis internally. A couple files `JOINT`.
+A separated head files as `HEAD_OF_HOUSEHOLD` with a dependent child,
+stepchild or foster child of their own under 7703(b), and `SEPARATE` otherwise.
 
 For `SURVIVING_SPOUSE`, the model assumes a widowed head (`A_MARITL=4`)
 is within the two tax years after the spouse's death because the actual
 year is unknown. It separately tests a resident son, daughter or stepchild
 under 2(a), disregarding the dependent-taxpayer, joint-return and gross
 income bars in 152(b)(1), (b)(2) and (d)(1)(B). The child can file separately
-from the head. One parent can count a child: if the child passes the
-qualifying-child tests for any filing unit, the unit that 152(c)(4) ranks first
-is the one that counts them. Otherwise the head must supply more than half the
-child's support. A grandchild or foster placement alone cannot qualify.
+from the head. The restriction on claiming the reference person does not
+apply to this test. If the child passes the qualifying-child tests for any
+filing unit, only the unit that 152(c)(4) ranks first can count the child.
+Otherwise the head must supply more than half the child's support.
+A grandchild or foster placement alone cannot qualify.
 A foster relationship to the reference person leaves another head's own
 parent pointer intact.
+
+For all remaining heads, a dependent in (A)–(G), including a presumed
+code 10 relative or a foster child, qualifies the head for
+`HEAD_OF_HOUSEHOLD`. A qualifying child outside (A)–(G), such as a sibling's
+grandchild, does not count. A minor assigned by the under-15 presumption
+counts only with a relative code (5, 7, 8, 9, 10 or 11). An (H) dependent
+never counts. Other heads file as `SINGLE`.
 
 #### PolicyEngine support estimate
 

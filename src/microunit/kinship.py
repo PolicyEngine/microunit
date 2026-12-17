@@ -1,7 +1,9 @@
 """Household kinship for PolicyEngine dependency tests.
 
-Parent edges point from parent to child. Each missing intermediary has a
-distinct virtual node. Only real people can file or contribute to support.
+Parent edges point from parent to child. The reference person and all code-9
+siblings share a virtual parent. Each missing code-7 intermediary is distinct.
+Stepsibling paths require four distinct people. Spouses can independently
+share an ancestor under (H). Only real people can file or contribute to support.
 """
 
 from __future__ import annotations
@@ -77,8 +79,9 @@ class KinshipGraph:
                 elif code == Code.PARENT:
                     edges.add((i, ref))
                 elif code == Code.SIBLING:
-                    # CPS lines are positive. -i names this pair's unknown parent.
-                    edges.update({(-i, ref), (-i, i)})
+                    # CPS lines are positive and the reference cannot be code 7,
+                    # so -ref is distinct from every grandchild intermediary.
+                    edges.update({(-ref, ref), (-ref, i)})
                 elif code == Code.FOSTER_CHILD:
                     self.foster.add((ref, i))
                 elif code == Code.OTHER_RELATIVE:
@@ -155,23 +158,40 @@ class KinshipGraph:
         fostered = defaultdict(set)
         for a, x in self.foster:
             fostered[a] |= {x} | down[x]
+        # Establish shared ancestry between distinct people before allowing
+        # a spouse at either endpoint. A spouse link alone cannot establish (H).
+        shared_ancestry = {
+            a: {
+                x
+                for x in rows
+                if x != a and not self.ancestors[a].isdisjoint(self.ancestors[x])
+            }
+            for a in rows
+        }
         self.qc = {}
         self.qr = {}
         self.household = {}
         for a in rows:
             spouse = self.spouses.get(a)
-            stepsiblings = {
-                x
+            step_routes = {
+                (p, x)
                 for p in self.parents[a]
                 if p in self.spouses
                 for x in self.children[self.spouses[p]]
+                if len({a, p, self.spouses[p], x}) == 4
             }
+            stepsiblings = {x for _, x in step_routes}
             peers = self.siblings[a] | stepsiblings
             descendants = down[a] | down.get(spouse, set()) | fostered[a]
-            # IRC 152(c)(2) includes every generation below a sibling.
-            self.qc[a] = (descendants | peers | {x for s in peers for x in down[s]}) - {
-                a
-            }
+            # IRC 152(c)(2) includes every generation below a sibling. A path
+            # through a stepsibling never returns to the parent it turned at,
+            # so that parent is not a descendant of the stepsibling here.
+            self.qc[a] = (
+                descendants
+                | peers
+                | {x for s in self.siblings[a] for x in down[s]}
+                | {y for p, x in step_routes for y in down[x] - {p}}
+            ) - {a}
             # IRC 152(d)(2)(A)-(G) stops at a sibling's son or daughter.
             self.qr[a] = (
                 descendants
@@ -188,19 +208,10 @@ class KinshipGraph:
                 | self.parents.get(spouse, set())
                 | self.siblings.get(spouse, set())
             ) - {a}
-            # Co-parents and co-grandparents share descendants, not ancestors.
-            # Subparagraph (H) excludes the claimant's own spouse.
-            self.household[a] = {
-                x
-                for x in rows
-                if x not in (a, spouse)
-                and (
-                    self.ancestors[a] & self.ancestors[x]
-                    or self.ancestors.get(spouse, set()) & self.ancestors[x]
-                    or self.ancestors[a]
-                    & self.ancestors.get(self.spouses.get(x), set())
-                )
-            }
+            self.household[a] = (
+                self._with_spouses(shared_ancestry[a])
+                | shared_ancestry.get(spouse, set())
+            ) - {a}
 
     def _with_spouses(self, lines: set[int]) -> set[int]:
         return lines | {self.spouses[i] for i in lines if i in self.spouses}

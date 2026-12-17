@@ -134,8 +134,9 @@ def _competing_parents(parent, sibling, other_parent):
 
 
 CASES = {
-    # Line 2 takes line 3 as filing parent. For the baby ($0 own support),
-    # the great-aunt or great-uncle's $60,000 beats the grandparent's $30,000.
+    # Line 2 takes line 3 as filing parent. The baby supplies $0 <= $90,000 / 8,
+    # and line 1's $60,000 beats line 2's $30,000. The baby is a sibling's
+    # grandchild, outside (A)–(G), so this child claim leaves line 1 SINGLE.
     "A": (
         [
             _person(1, 40, 1, 60_000),
@@ -144,7 +145,7 @@ CASES = {
             _person(4, 1, 10, 0, [3]),
         ],
         [1, 2, 2, 1],
-        {1: HOH, 2: HOH},
+        {1: SINGLE, 2: HOH},
     ),
     # Line 1 supplies $91,000 / 5 * 60 / 91 = $12,000 > $9,100 for line 2.
     # The 20-year-old is older than 19 and a qualifying grandchild of 5.

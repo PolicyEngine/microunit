@@ -1197,9 +1197,9 @@ def test_only_final_reference_unit_claims_relatives_by_code():
 
 
 def test_grandchild_follows_dependent_teen_to_nonreference_grandparent():
-    # Line 2 is line 3's filing parent. Line 4 contributes $0 of $22,500
-    # and qualifies for both grandparents' generation as a descendant of
-    # line 1's sibling and line 2's grandchild. $60,000 beats $30,000.
+    # Line 2 claims their child 3. Line 4 supplies $0 <= $22,500 / 2 and
+    # line 1 wins the child claim by AGI ($60,000 > $30,000). A sibling's
+    # grandchild falls outside (A)–(G), so only line 2 qualifies for HOH.
     income = [60_000, 30_000, 0, 0]
     person = _person_fixture(
         A_AGE=[40, 45, 16, 1],
@@ -1211,7 +1211,7 @@ def test_grandchild_follows_dependent_teen_to_nonreference_grandparent():
 
     result = _by_line(person)
     assert [result[i][0] for i in person.A_LINENO] == [1, 2, 2, 1]
-    assert (result[1][3], result[2][3]) == ("HEAD_OF_HOUSEHOLD",) * 2
+    assert (result[1][3], result[2][3]) == ("SINGLE", "HEAD_OF_HOUSEHOLD")
 
 
 def test_sibling_follows_shared_dependent_parent_outside_reference_family():
@@ -1741,7 +1741,15 @@ def _relationship_sets(children, spouses, foster):
     """Classify ordered pairs by relation algebra, independent of production."""
     parents = _inverse(children)
     siblings = {(a, b) for a, b in _compose(parents, children) if a != b}
-    step = _compose(parents, spouses, children)
+    # Seed 4041 has only three distinct people on 3–2–7–2, short of four.
+    step = {
+        (a, b)
+        for p, q in spouses
+        for i, a in children
+        if i == p
+        for j, b in children
+        if j == q and len({a, p, q, b}) == 4
+    }
     down = _closure(children)
     up = _inverse(down)
     # A foster placement starts at its own claimant. It makes nobody the
@@ -1754,10 +1762,12 @@ def _relationship_sets(children, spouses, foster):
     qr |= _compose(siblings, children) | _compose(parents, siblings)
     qr |= _compose(children, spouses) | _compose(spouses, parents)
     qr |= _compose(siblings, spouses) | _compose(spouses, siblings)
-    # (H) requires a shared ancestor. Two people sharing only a child don't pass.
-    cousins = _compose(up, down)
+    # (H) requires two distinct descendants of a shared ancestor before
+    # substituting a spouse. In seed 3693, 6 pays $20,000 / 4 > $2,500
+    # for spouse 5, who shares that ancestor independently of the marriage.
+    cousins = {(a, b) for a, b in _compose(up, down) if a != b}
     household = cousins | _compose(cousins, spouses) | _compose(spouses, cousins)
-    return qc, qr, household - spouses
+    return qc, qr, household
 
 
 def _oracle_kinship(rows, reference):
@@ -1775,7 +1785,9 @@ def _oracle_kinship(rows, reference):
         elif row.A_EXPRRP == 8:
             children.add((i, reference))
         elif row.A_EXPRRP == 9:
-            children.update({(-i, reference), (-i, i)})
+            # One shared parent. In seed 26, sibling 4 can claim sibling 3
+            # because 0 < 13 and $0 own support equals half of $0.
+            children.update({(-reference, reference), (-reference, i)})
         elif row.A_EXPRRP == 11:
             foster.add((reference, i))
     children -= _inverse(_closure(children))
@@ -1849,11 +1861,16 @@ def _assert_household_claims(rows, filers, result, dropped=frozenset()):
     for i, members in units.items():
         row = rows[i]
         eligible = {h: people for h, people in filing.items() if h != i}
+        # Both age tests apply to joint protection, before self-support.
+        # In seed 18, 0 < 19 but 0 is not younger than 0. The filer pays
+        # $9,000 / 3 = $3,000 > $1,500 for each spouse.
         age_kin = {
             (h, x)
             for h, people in eligible.items()
             for x in members
-            if _child_age(rows[x]) and any((a, x) in qc for a in people)
+            if _child_age(rows[x])
+            and any((a, x) in qc for a in people)
+            and (rows[x].PEDISPHY or any(rows[a].A_AGE > rows[x].A_AGE for a in people))
         }
         if len(members) == 2 and age_kin:
             assert i in filing  # Treat the couple as filing jointly.
@@ -1874,10 +1891,7 @@ def _assert_household_claims(rows, filers, result, dropped=frozenset()):
             if h not in eligible:
                 continue
             candidates = {(a, x) for a in filing[h]}
-            older = any(rows[a].A_AGE > row.A_AGE for a in filing[h])
-            if (row.PEDISPHY or older) and (
-                x not in self_supporting or candidates & pointers
-            ):
+            if x not in self_supporting or candidates & pointers:
                 scores[h] = (bool(candidates & parents), agi[h])
         if scores:
             tied = {h for h, score in scores.items() if score == max(scores.values())}
@@ -1901,7 +1915,10 @@ def _assert_household_claims(rows, filers, result, dropped=frozenset()):
                 not relatives
                 and row.A_AGE < 15
                 and reference in eligible
-                and not any(x == i for _, x in pointers)
+                # Code 5 supplies a resident parent in seed 4329. Paying
+                # $3,000 = ($12,000 / 2) / 2 fails strict majority support
+                # and the under-15 presumption cannot rescue that claim.
+                and not any(x == i and parent in rows for parent, x in children)
                 and (row.A_EXPRRP not in {5, 7, 9, 11} or i not in self_supporting)
                 and (
                     row.WSAL_VAL < 5_050
