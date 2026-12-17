@@ -113,7 +113,8 @@ and missing lines.
 Each `A_EXPRRP` code describes a relationship **to the reference person**.
 Codes 3 and 4 can supply an unambiguous spouse link if the pointers agree or
 are missing. Codes 5 and 8 identify a child and a parent respectively.
-Use one virtual parent for the reference person and every code-9 person in the household.
+The reference person and every code-9 person in the household share one
+virtual parent.
 The graph combines these edges with the pointers, then drops all parent
 edges on cycles together and records them in the private `dropped_cycles`
 set. For code 7 it then inserts an unknown
