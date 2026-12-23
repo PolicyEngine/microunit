@@ -621,6 +621,17 @@ def test_parent_pointer_matches_exact_line_number(line, dtype):
         )
 
 
+@pytest.mark.parametrize("column", ["PH_SEQ", "A_LINENO", "PEPAR1", "A_SPOUSE"])
+def test_fractional_identifier_is_refused(column):
+    # Whole floats still match. Cutting 1.5 to 1 would point at the wrong line.
+    frame = pd.DataFrame([_person(1, 40, 1, 60_000), _person(2, 7, 5, 0, [1])])
+    frame = frame.astype({column: float})
+    _assert_units(frame, [1, 1], ["HEAD", "DEPENDENT"], [HOH])
+    frame.loc[1, column] = 1.5
+    with pytest.raises(ValueError, match=f"{column} requires a whole number"):
+        construct_tax_units(frame, year=2024)
+
+
 def test_zero_wages_with_underflow_raising():
     frame = pd.DataFrame([_person(1, 40, 1, 60_000), _person(2, 7, 5, 0, [1])])
     with np.errstate(under="raise"):
