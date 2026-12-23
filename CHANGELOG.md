@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.1.3] - 2026-12-23
+
+### Fixed
+
+- In the default `"policyengine"` mode, filers can now claim adult relatives who meet the relationship, gross income and majority support tests of IRC 152(d). The model reads relationships from one kinship graph per household, built from parent and spouse pointers and the codes to the reference person.
+
+  A filing parent has priority for a qualifying child. Among filing parents, or among other qualifying claimants if no parent qualifies, the highest estimated adjusted gross income wins. The model chooses a stable set of filers, giving up the fewest claims needed when none is stable. A child, grandchild, sibling or foster child of the reference person can qualify up to the statutory ages whatever their gross income, if they provide at most half their own support. A filing parent identified by a pointer can claim a qualifying child without that support test.
+
+  All code-9 siblings share one virtual parent with the reference person. Stepsibling paths require four distinct people and never return to the parent they turn at, so a parent cannot be a qualifying child through a stepsibling. Spouses filing separately can qualify under (H) through independent shared ancestry. A resident parent identified by code 5 rules out the under-15 presumption. A couple stays joint when either spouse meets the qualifying-child relationship and both age tests for a filing unit, regardless of self-support.
+
+  A separated head with a spouse link files as `SEPARATE`. Without that link, a separated head needs a dependent child, stepchild or foster child of their own to file as head of household. For other heads, any qualifying child can confer that status, even outside (A)–(G). A widowed head can count a son, daughter or stepchild under section 2(a) even when the child files separately or the restriction on claiming the reference person applies. If the child files `JOINT`, the joint-return condition in 152(c) still applies, so the widowed head must supply more than half the child's support. The `"census_documented"` assignments don't change.
+
+
 ## [0.1.2] - 2026-11-16
 
 ### Changed
