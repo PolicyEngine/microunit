@@ -276,7 +276,8 @@ and skips these support calculations.
   AGI proxy adds positive Social Security and combines both filers on a joint
   return. For both estimates, the model rounds each component to cents
   using the shortest decimal that reads back as the same float (`repr`),
-  with ties to even, then sums the integer cents.
+  with ties to even, then sums the integer cents. Reported total income
+  (`PTOTVAL`), SSI and public assistance use the same rounding rule.
   Losses, deductions and actual taxable amounts can change that ranking.
 - A parent by pointer can claim a child who provides most of their own
   support. A minor under 15 can join an adult reference person's unit without
@@ -288,9 +289,10 @@ Required CPS columns (raises `KeyError` if missing): `PH_SEQ`, `A_LINENO`,
 `A_AGE`, `A_MARITL`, `A_SPOUSE`, `PEPAR1`, `PEPAR2`, `A_EXPRRP`.
 
 PolicyEngine assigns unit IDs (`TAX_ID`) by household ID (`PH_SEQ`) and
-then by the lowest line number (`A_LINENO`) in each unit. It compares both
-as integers, even when supplied as strings. Renumbering lines without
-changing their order preserves unit IDs.
+then by the lowest line number (`A_LINENO`) in each unit. Household IDs,
+line numbers and parent and spouse pointers keep their exact integer values,
+even when supplied as strings or unsigned integers. Renumbering lines
+without changing their numeric order preserves unit IDs.
 
 Optional evidence columns (used when present, safely defaulted otherwise):
 income components (`WSAL_VAL`, `SEMP_VAL`, `FRSE_VAL`, `INT_VAL`, `DIV_VAL`,

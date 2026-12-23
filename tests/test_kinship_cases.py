@@ -1,8 +1,10 @@
 """Hand-calculated 2024 households for the PolicyEngine kinship rules."""
 
+import decimal
 import os
 from itertools import accumulate, permutations
 
+import numpy as np
 import pandas as pd
 import pytest
 from hypothesis import given, settings
@@ -508,10 +510,12 @@ def test_cycle_resolution_is_independent_of_starting_row(name):
         assert actual([rows[i] for i in order]) == (expected, statuses)
 
 
-def _assert_units(frame, ids, roles, statuses):
-    assignments, units = construct_tax_units(frame, year=2024)
+def _assert_units(frame, ids, roles, statuses, *, mode="policyengine", related=None):
+    assignments, units = construct_tax_units(frame, year=2024, mode=mode)
     assert assignments.TAX_ID.tolist() == ids
     assert assignments.tax_unit_role_input.str.decode("ascii").tolist() == roles
+    if related is not None:
+        assert assignments.is_related_to_head_or_spouse.tolist() == related
     assert units.TAX_ID.tolist() == list(range(1, len(statuses) + 1))
     assert units.filing_status_input.str.decode("ascii").tolist() == statuses
 
@@ -570,6 +574,92 @@ def test_social_security_half_cents_round_to_even(wages, benefit, ids, statuses)
     _assert_units(frame, ids, ["HEAD", "HEAD", "DEPENDENT"], statuses)
     # Census ranks the unrounded dollars, so line 2 wins in both cases.
     assert actual(frame, census=True) == ([1, 2, 2], {1: SINGLE, 2: HOH})
+
+
+def test_reported_total_and_ssi_round_half_cents_to_even():
+    # $10,000.16 less $600.06 leaves exactly half of the child's support.
+    frame = pd.DataFrame(
+        [
+            _person(1, 45, 1, 27_600.24, SSI_VAL=0, PTOTVAL=27_600.24),
+            _person(2, 16, 5, 9_400.10, SSI_VAL=600.065, PTOTVAL=10_000.165),
+        ]
+    )
+    _assert_units(frame, [1, 1], ["HEAD", "DEPENDENT"], [HOH])
+    # Census leaves a 16-year-old without parent pointers in a separate unit.
+    _assert_units(
+        frame,
+        [1, 2],
+        ["HEAD", "HEAD"],
+        [SINGLE, SINGLE],
+        mode="census_documented",
+        related=[True, True],
+    )
+
+
+@pytest.mark.parametrize(
+    ("line", "dtype"),
+    [(3, np.int64), (2**63, np.uint64), (str(2**63), object)],
+    ids=["small", "uint64", "string"],
+)
+def test_parent_pointer_matches_exact_line_number(line, dtype):
+    frame = pd.DataFrame(
+        [
+            _person(1, 45, 2, 40_000, PEPAR1=0),
+            _person(2, 16, 12, parents=[line]),
+            _person(line, 40, 12, 60_000, PEPAR1=0),
+        ]
+    ).drop(columns="PTOTVAL")
+    frame = frame.astype({"A_LINENO": dtype, "PEPAR1": dtype})
+    for mode in ("policyengine", "census_documented"):
+        _assert_units(
+            frame,
+            [1, 2, 2],
+            ["HEAD", "DEPENDENT", "HEAD"],
+            [SINGLE, HOH],
+            mode=mode,
+            related=[True, True, True],
+        )
+
+
+def test_zero_wages_with_underflow_raising():
+    frame = pd.DataFrame([_person(1, 40, 1, 60_000), _person(2, 7, 5, 0, [1])])
+    with np.errstate(under="raise"):
+        for mode in ("policyengine", "census_documented"):
+            _assert_units(
+                frame,
+                [1, 1],
+                ["HEAD", "DEPENDENT"],
+                [HOH],
+                mode=mode,
+                related=[True, True],
+            )
+
+
+def test_half_cents_ignore_caller_decimal_context():
+    # Line 2's $10,000.015 rounds to one cent more than line 1's wages.
+    frame = pd.DataFrame(
+        [
+            _person(1, 40, 1, 10_000.01),
+            _person(2, 41, 12),
+            _person(3, 7, 5, parents=[1, 2]),
+        ]
+    ).drop(columns="PTOTVAL")
+    frame["SS_VAL"] = ["0", "10000.015", "0"]
+    with decimal.localcontext() as context:
+        context.prec = 6
+        context.clear_flags()
+        before = repr(context)
+        for mode in ("policyengine", "census_documented"):
+            _assert_units(
+                frame,
+                [1, 2, 2],
+                ["HEAD", "HEAD", "DEPENDENT"],
+                [SINGLE, HOH],
+                mode=mode,
+                related=[True, True, True],
+            )
+            assert decimal.getcontext() is context
+            assert repr(context) == before
 
 
 @pytest.mark.parametrize("spouses", [(2, 1), (0, 0)], ids=["pointers", "code"])

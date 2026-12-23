@@ -24,7 +24,7 @@ Census mode has its own assignment logic and skips support calculations.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import ROUND_HALF_EVEN, Decimal
+from decimal import ROUND_HALF_EVEN, Context
 from typing import Any
 
 import numpy as np
@@ -109,10 +109,22 @@ class _BaseTaxUnit:
     head_age: int = 0
 
 
-def _to_optional_positive_int(value) -> int | None:
+def _integer_id(value, column: str) -> int:
+    """Parse integer strings and reject numeric IDs that int would truncate."""
+    try:
+        identifier = int(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{column} requires a whole number, got {value!r}") from exc
+    if not isinstance(value, (str, bytes)) and identifier != value:
+        raise ValueError(f"{column} requires a whole number, got {value!r}")
+    return identifier
+
+
+def _pointer_line(row: pd.Series, column: str, policyengine: bool) -> int | None:
+    value = row.get(column, 0)
     if pd.isna(value) or (isinstance(value, str) and not value.strip()):
         return None
-    value = int(value)
+    value = _integer_id(value, column) if policyengine else int(value)
     return value if value > 0 else None
 
 
@@ -154,21 +166,30 @@ _GROSS_COMPONENTS = (
     "PNSN_VAL",
 )
 
+_CENT_CONTEXT = Context(prec=60, rounding=ROUND_HALF_EVEN, traps=[])
 
-def _positive_cents(person: pd.DataFrame, column: str) -> np.ndarray:
-    if column not in person:
-        return np.zeros(len(person), dtype=np.int64)
-    values = _positive_series(person, column)
+
+def _round_cents(values: np.ndarray) -> np.ndarray:
+    """Round signed dollar amounts to cents, breaking decimal ties to even."""
     scaled = values * 100
     rounded = np.rint(scaled)
     cents = rounded.astype(np.int64)
     # Allow for both conversion to float and multiplication by 100.
-    # Only values within two floating-point steps of a half cent need repr.
-    near_half = np.abs(scaled - rounded) >= 0.5 - 2 * np.spacing(scaled)
+    # Measure the spacing at the magnitude. At zero it can underflow.
+    with np.errstate(under="ignore"):
+        tolerance = 2 * np.spacing(np.abs(scaled))
+    near_half = np.abs(scaled - rounded) >= 0.5 - tolerance
     for i in np.flatnonzero(near_half):
-        amount = Decimal(repr(float(values[i])))
-        cents[i] = int((amount * 100).to_integral_value(rounding=ROUND_HALF_EVEN))
+        amount = _CENT_CONTEXT.create_decimal(repr(float(values[i])))
+        scaled_amount = _CENT_CONTEXT.multiply(amount, 100)
+        cents[i] = int(_CENT_CONTEXT.to_integral_value(scaled_amount))
     return cents
+
+
+def _positive_cents(person: pd.DataFrame, column: str) -> np.ndarray:
+    if column not in person:
+        return np.zeros(len(person), dtype=np.int64)
+    return _round_cents(_positive_series(person, column))
 
 
 def _gross_income_cents(person: pd.DataFrame) -> np.ndarray:
@@ -222,11 +243,14 @@ def _precompute_tax_unit_inputs(person: pd.DataFrame, mode: str) -> pd.DataFrame
         benefits = _positive_cents(person, "SSI_VAL") + _positive_cents(
             person, "PAW_VAL"
         )
-        total = _numeric_array(person, "PTOTVAL", default=np.nan)
-        cents = np.where(np.isnan(total), agi + benefits, np.rint(total * 100))
+        cents = agi + benefits
+        if "PTOTVAL" in person:
+            total = _numeric_array(person, "PTOTVAL", default=np.nan)
+            reported = ~np.isnan(total)
+            cents[reported] = _round_cents(total[reported])
         # Half-cents preserve odd cents when a couple splits its income.
         # A child's own contribution always uses their unsplit income.
-        pooled = 2 * np.maximum(cents.astype(np.int64), 0)
+        pooled = 2 * np.maximum(cents, 0)
         own = np.maximum(pooled - 2 * benefits, 0)
         person[_SUPPORT_INCOME_COLUMN] = list(
             zip(pooled.tolist(), own.tolist(), strict=True)
@@ -261,8 +285,8 @@ def _prepare_household_people(
         parent_lines = tuple(
             parent
             for parent in (
-                _to_optional_positive_int(row.get("PEPAR1", 0)),
-                _to_optional_positive_int(row.get("PEPAR2", 0)),
+                _pointer_line(row, "PEPAR1", policyengine),
+                _pointer_line(row, "PEPAR2", policyengine),
             )
             if parent is not None
         )
@@ -282,7 +306,7 @@ def _prepare_household_people(
                 age=int(row["A_AGE"]),
                 relationship_code=relationship_code,
                 marital_status=int(row.get("A_MARITL", 7)),
-                spouse_line=_to_optional_positive_int(row.get("A_SPOUSE", 0)),
+                spouse_line=_pointer_line(row, "A_SPOUSE", policyengine),
                 parent_lines=parent_lines,
                 gross_income_cents=int(row[_GROSS_INCOME_COLUMN])
                 if policyengine
@@ -961,9 +985,12 @@ def construct_tax_units(
     original_index = person.index
     person = _precompute_tax_unit_inputs(person.reset_index(drop=True), mode)
     if mode == POLICYENGINE_MODE:
-        # Group and number units using the same integer IDs as the graph.
-        person["PH_SEQ"] = person["PH_SEQ"].astype(np.int64)
-        person["A_LINENO"] = person["A_LINENO"].astype(np.int64)
+        # Keep the graph's exact integer keys through grouping and sorting.
+        for column in ("PH_SEQ", "A_LINENO"):
+            person[column] = pd.Series(
+                [_integer_id(value, column) for value in person[column]],
+                dtype=object,
+            )
     person_assignments = pd.DataFrame(index=original_index)
     unit_key_records: list[tuple] = []
     unit_filing_records: list[str] = []
