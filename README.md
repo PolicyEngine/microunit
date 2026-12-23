@@ -302,7 +302,8 @@ income components (`WSAL_VAL`, `SEMP_VAL`, `FRSE_VAL`, `INT_VAL`, `DIV_VAL`,
 `PEDISEAR`, `PEDISEYE`, `PEDISOUT`, `PEDISPHY`, `PEDISREM`). Relationship
 codes follow the CPS ASEC `A_EXPRRP` recode, exposed as
 `microunit.CPSRelationshipCode`. PolicyEngine raises `ValueError` for
-duplicate `PTOTVAL`, `SSI_VAL` or `PAW_VAL` columns.
+duplicate `PTOTVAL`, `SSI_VAL` or `PAW_VAL` columns, and for a household ID,
+line number or pointer that isn't a whole number.
 
 ### ACS column mapping is the consumer's responsibility
 
