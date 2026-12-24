@@ -226,16 +226,21 @@ if a qualifying child or another dependent confers that status, and as
 `SINGLE` otherwise. For `SURVIVING_SPOUSE`, the spouse must have died in
 one of the two tax years before `year` (2022 or 2023 for a 2024 return).
 Supply the calendar year in `SPOUSE_DEATH_YEAR` on the head's row.
-Any other known year leaves the default in place. In the year of death,
-the law allows a joint return, but the model has no tax unit for a deceased
-spouse and cannot model that return.
+Any other known year leaves the default in place. For the year of the death,
+the law treats the survivor as married all year and allows a joint return.
+The model has no tax unit for a deceased spouse and cannot model that return.
+It gives the default status instead, which usually overstates the tax.
 
-A missing column, blank, zero or negative value means the year is unknown.
+Give the year with four digits: the model reads any positive number as a known
+year, so a yes-or-no flag would rule the status out. A missing column, blank,
+zero or negative value means the year is unknown.
 In PolicyEngine mode, callers can supply both `surviving_spouse_share`
 (a probability from 0 to 1) and `surviving_spouse_seed` (a Python or NumPy
 integer) to impute whether an unknown year falls inside the window.
 The draw repeats for the same seed, household ID and line number. A known
-year always takes precedence. The package supplies no share. Callers should
+year always takes precedence. The package supplies no share. Measure it among
+widowed heads who have a child qualifying under section 2(a), because a share
+of all widowed people, most of them older, would be far too low. Callers should
 record the source of any share they use. Census mode ignores the column
 and rejects both options.
 
@@ -300,6 +305,9 @@ and skips these support calculations.
   count as zero. With no earnings data, the reported difficulty alone still
   determines the result. Low earnings do not prove disability, so the model
   still counts too many people. Annual totals can hide months above the limit.
+  From 2020 on, a full year of work at $7.25 an hour also stays under the limit,
+  although the IRS treats such work as substantial. The model misses people who
+  became disabled partway through the year after earning more than the limit.
   The model uses the same limit for everyone because `PEDISEYE` combines
   blindness and serious difficulty seeing. It cannot establish legal blindness,
   and the tax definition has no separate blind limit. The model therefore
