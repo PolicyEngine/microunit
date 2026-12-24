@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.1.4] - 2026-12-24
+
+### Fixed
+
+- A reported difficulty now waives the qualifying-child age test only when yearly earnings are at or below twelve times Social Security's monthly substantial gainful activity amount.
+
+
 ## [0.1.3] - 2026-12-23
 
 ### Fixed
