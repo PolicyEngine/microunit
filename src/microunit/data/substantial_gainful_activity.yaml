@@ -1,0 +1,46 @@
+description: >-
+  Monthly Social Security Administration substantial gainful activity amount
+  for people who are not blind. The disability proxy uses twelve times this amount.
+metadata:
+  unit: currency-USD
+  period: month
+  reference:
+    - title: SSA substantial gainful activity amounts
+      href: https://www.ssa.gov/oact/cola/sga.html
+    - title: SSA POMS DI 10501.015
+      href: https://secure.ssa.gov/poms.nsf/lnx/0410501015
+    - title: 26 U.S. Code § 152(c)(3)(B) - Special rule for disabled
+      href: https://www.law.cornell.edu/uscode/text/26/152#c_3_B
+    - title: 26 U.S. Code § 22(e)(3) - Permanent and total disability
+      href: https://www.law.cornell.edu/uscode/text/26/22#e_3
+values:
+  2013-01-01:
+    value: 1_040
+  2014-01-01:
+    value: 1_070
+  2015-01-01:
+    value: 1_090
+  2016-01-01:
+    value: 1_130
+  2017-01-01:
+    value: 1_170
+  2018-01-01:
+    value: 1_180
+  2019-01-01:
+    value: 1_220
+  2020-01-01:
+    value: 1_260
+  2021-01-01:
+    value: 1_310
+  2022-01-01:
+    value: 1_350
+  2023-01-01:
+    value: 1_470
+  2024-01-01:
+    value: 1_550
+  2025-01-01:
+    value: 1_620
+  2026-01-01:
+    value: 1_690
+  2027-01-01:
+    value: 1_770

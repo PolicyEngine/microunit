@@ -1716,9 +1716,14 @@ def _fraction_support(rows, filers, links):
     return supported, self_supporting
 
 
+def _disabled(row):
+    # Wages are the only earnings in these synthetic 2024 households.
+    return row.PEDISPHY == 1 and row.WSAL_VAL <= 18_600
+
+
 def _child_age(row):
     # The synthetic rows use A_FTPT=1 and PEDISPHY as the only disability flag.
-    return row.PEDISPHY == 1 or row.A_AGE < (24 if row.A_ENRLW else 19)
+    return _disabled(row) or row.A_AGE < (24 if row.A_ENRLW else 19)
 
 
 def _compose(*relations):
@@ -1873,7 +1878,9 @@ def _assert_household_claims(rows, filers, result, dropped=frozenset()):
             for x in members
             if _child_age(rows[x])
             and any((a, x) in qc for a in people)
-            and (rows[x].PEDISPHY or any(rows[a].A_AGE > rows[x].A_AGE for a in people))
+            and (
+                _disabled(rows[x]) or any(rows[a].A_AGE > rows[x].A_AGE for a in people)
+            )
         }
         if len(members) == 2 and age_kin:
             assert i in filing  # Treat the couple as filing jointly.

@@ -41,6 +41,7 @@ from microunit.rule_helpers import (
     qualifying_child_age_test,
     reference_relationship_allows_qualifying_child,
     reference_relationship_allows_qualifying_relative,
+    substantial_gainful_activity_amount,
 )
 from microunit.rule_helpers import (
     related_to_head_or_spouse as reference_related_to_head_or_spouse,
@@ -67,6 +68,7 @@ DISABILITY_FLAGS = (
     "PEDISREM",
 )
 _GROSS_INCOME_COLUMN = "_tax_unit_gross_income"
+_EARNINGS_COLUMN = "_tax_unit_earnings"
 _CLAIMANT_INCOME_COLUMN = "_tax_unit_claimant_income"
 _TOTAL_MONEY_INCOME_COLUMN = "_tax_unit_total_money_income"
 _SUPPORT_INCOME_COLUMN = "_tax_unit_support_income"
@@ -86,12 +88,13 @@ class _HouseholdPerson:
     spouse_line: int | None
     parent_lines: tuple[int, ...]
     gross_income_cents: int
+    earnings_cents: int
     claimant_income: int | float  # PolicyEngine cents, Census dollars
     total_money_income: float
     family_support_income: int
     own_support_income: int
     is_full_time_student: bool
-    is_permanently_disabled: bool
+    reports_difficulty: bool
 
     @property
     def starts_base_unit(self) -> bool:
@@ -244,6 +247,11 @@ def _precompute_tax_unit_inputs(person: pd.DataFrame, mode: str) -> pd.DataFrame
         gross = _gross_income_cents(person)
         agi = gross + _positive_cents(person, "SS_VAL")
         person[_GROSS_INCOME_COLUMN] = gross
+        person[_EARNINGS_COLUMN] = (
+            _positive_cents(person, "WSAL_VAL")
+            + _positive_cents(person, "SEMP_VAL")
+            + _positive_cents(person, "FRSE_VAL")
+        )
         person[_CLAIMANT_INCOME_COLUMN] = agi
         benefits = _positive_cents(person, "SSI_VAL") + _positive_cents(
             person, "PAW_VAL"
@@ -320,6 +328,7 @@ def _prepare_household_people(
                 gross_income_cents=int(row[_GROSS_INCOME_COLUMN])
                 if policyengine
                 else 0,
+                earnings_cents=int(row[_EARNINGS_COLUMN]) if policyengine else 0,
                 claimant_income=int(row[_CLAIMANT_INCOME_COLUMN])
                 if policyengine
                 else float(row[_CLAIMANT_INCOME_COLUMN]),
@@ -329,7 +338,7 @@ def _prepare_household_people(
                 family_support_income=family_income,
                 own_support_income=own_income,
                 is_full_time_student=bool(row[_IS_FULL_TIME_STUDENT_COLUMN]),
-                is_permanently_disabled=bool(row[_HAS_DISABILITY_COLUMN]),
+                reports_difficulty=bool(row[_HAS_DISABILITY_COLUMN]),
             )
         )
     return people
@@ -665,6 +674,9 @@ class _DependencyRules:
         self.units = units
         self.income, self.families = _family_support_inputs(graph, units)
         self.limit = round(dependent_gross_income_limit(year) * 100)
+        self.earnings_limit_cents = round(
+            substantial_gainful_activity_amount(year) * 12 * 100
+        )
         self.dropped_claims: list[_Claim] = []
 
     def _supported(self, x: int, unit: _BaseTaxUnit) -> bool:
@@ -678,13 +690,16 @@ class _DependencyRules:
         total, size = self.families[x]
         return 2 * size * self.rows[x].own_support_income <= total
 
+    def _is_permanently_disabled(self, p: _HouseholdPerson) -> bool:
+        return p.reports_difficulty and p.earnings_cents <= self.earnings_limit_cents
+
     def _child_relationship_and_age(self, x: int, unit: _BaseTaxUnit) -> bool:
         """The same child must pass both tests, possibly through different filers."""
         p = self.rows[x]
         filers = unit.claimant_lines
         if not any(x in self.graph.qc[a] for a in filers):
             return False
-        return p.is_permanently_disabled or (
+        return self._is_permanently_disabled(p) or (
             qualifying_child_age_test(p.age, p.is_full_time_student)
             and any(p.age < self.rows[a].age for a in filers)
         )
@@ -924,7 +939,7 @@ def _determine_final_assignments_for_household_census_documented(
         age_eligible = qualifying_child_age_test(
             age=person.age,
             is_full_time_student=person.is_full_time_student,
-            is_permanently_disabled=person.is_permanently_disabled,
+            is_permanently_disabled=person.reports_difficulty,
         )
         if person.parent_lines and age_eligible:
             parent_units = [
