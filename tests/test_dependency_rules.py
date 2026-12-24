@@ -219,7 +219,7 @@ def test_diagnostics_record_all_cycles_and_only_necessary_removals():
     rules = _rules(
         [
             _person(1, 77, 1),
-            _person(2, 45, 5, 30_000, [1], disabled=True),
+            _person(2, 45, 5, 18_000, [1], disabled=True),
             _person(3, 17, 7, 38_742, [2]),
         ]
     )

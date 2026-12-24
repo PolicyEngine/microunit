@@ -799,12 +799,12 @@ def test_reversed_code_alone_does_not_claim_reference_person(code):
     [
         # Line 1 can claim disabled child 2, who can claim 17-year-old 3. Each
         # direct pointer bypasses self-support. Line 3 provides $38,742 of
-        # their own $22,914 share, so 1 cannot claim them. Line 3 pays
-        # 38,742 / 68,742 > 1/2 of line 1's share, so can claim 1 but not 2,
-        # whose $30,000 exceeds $5,050. If 1 claims 2, then 3 files and
+        # their own $18,914 share, so 1 cannot claim them. Line 3 pays
+        # 38,742 / 56,742 > 1/2 of line 1's share, so can claim 1 but not 2,
+        # whose $18,000 exceeds $5,050. If 1 claims 2, then 3 files and
         # claims 1, 2 files and claims 3, and 1 files again. The relative
         # claim on 1 ranks below both parents' claims, so it goes.
-        pytest.param(30_000, {1: 1, 2: 1, 3: 3}, {1: HOH, 3: SINGLE}, id="unstable"),
+        pytest.param(18_000, {1: 1, 2: 1, 3: 3}, {1: HOH, 3: SINGLE}, id="unstable"),
         # With no wages, 2 is also line 3's dependent. That answer is stable.
         pytest.param(0, {1: 3, 2: 3, 3: 3}, {3: HOH}, id="stable"),
     ],

@@ -2,7 +2,9 @@
 
 test_adjudicated_households.py replays them. Every household comes from a
 generated property-test seed, not from survey data. Each row lists only the
-fields that are set; the rest are missing.
+fields that are set; the rest are missing. In class22-shrunk-14080 and
+class22-original-14080, line 2's wages were lowered to $18,000 so the
+reported difficulty still counts.
 """
 
 COLUMNS = (
@@ -319,10 +321,10 @@ ROWS = (
     {"case": "class21-original-18282", "A_LINENO": 6, "A_AGE": 42, "A_EXPRRP": 9, "A_MARITL": 4, "A_SPOUSE": 0, "PEPAR1": 0, "PEPAR2": 0, "WSAL_VAL": 300.0, "A_ENRLW": 1.0, "A_FTPT": 1.0, "A_HSCOL": 2.0, "PEDISEAR": 1.0, "RNT_VAL": 0.1, "head": 1, "role": "DEPENDENT"},
     {"case": "class21-original-18282", "A_LINENO": 7, "A_AGE": 12, "A_EXPRRP": 14, "A_MARITL": 1, "A_SPOUSE": 0, "PEPAR1": 0, "PEPAR2": 0, "WSAL_VAL": 0.0, "CAP_VAL": 20000.0, "head": 7, "role": "HEAD", "status": "SINGLE"},
     {"case": "class22-shrunk-14080", "A_LINENO": 1, "A_AGE": 0, "A_EXPRRP": 9, "A_MARITL": 5, "A_SPOUSE": 0, "PEPAR1": 0.0, "PEPAR2": 0, "WSAL_VAL": 60000, "PNSN_VAL": 60000.0, "head": 1, "role": "HEAD", "status": "HEAD_OF_HOUSEHOLD"},
-    {"case": "class22-shrunk-14080", "A_LINENO": 2, "A_AGE": 32, "A_EXPRRP": 9, "A_MARITL": 6, "A_SPOUSE": 3, "PEPAR1": 0.0, "PEPAR2": 0, "WSAL_VAL": 20000, "PEDISEAR": 1.0, "head": 1, "role": "DEPENDENT"},
+    {"case": "class22-shrunk-14080", "A_LINENO": 2, "A_AGE": 32, "A_EXPRRP": 9, "A_MARITL": 6, "A_SPOUSE": 3, "PEPAR1": 0.0, "PEPAR2": 0, "WSAL_VAL": 18000, "PEDISEAR": 1.0, "head": 1, "role": "DEPENDENT"},
     {"case": "class22-shrunk-14080", "A_LINENO": 3, "A_AGE": 0, "A_EXPRRP": 1, "A_MARITL": 7, "A_SPOUSE": 2, "PEPAR2": 0, "WSAL_VAL": 0, "PTOTVAL": 0.0, "SSI_VAL": 0.0, "A_ENRLW": 0.0, "A_FTPT": 0.0, "A_HSCOL": 0.0, "head": 3, "role": "HEAD", "status": "SINGLE"},
     {"case": "class22-original-14080", "A_LINENO": 1, "A_AGE": 15, "A_EXPRRP": 9, "A_MARITL": 5, "A_SPOUSE": 99, "PEPAR1": 1.0, "PEPAR2": 0, "WSAL_VAL": 60000, "PNSN_VAL": 60000.0, "head": 1, "role": "HEAD", "status": "HEAD_OF_HOUSEHOLD"},
-    {"case": "class22-original-14080", "A_LINENO": 2, "A_AGE": 32, "A_EXPRRP": 9, "A_MARITL": 6, "A_SPOUSE": 3, "PEPAR1": 2.0, "PEPAR2": 0, "WSAL_VAL": 20000, "PEDISEAR": 1.0, "head": 1, "role": "DEPENDENT"},
+    {"case": "class22-original-14080", "A_LINENO": 2, "A_AGE": 32, "A_EXPRRP": 9, "A_MARITL": 6, "A_SPOUSE": 3, "PEPAR1": 2.0, "PEPAR2": 0, "WSAL_VAL": 18000, "PEDISEAR": 1.0, "head": 1, "role": "DEPENDENT"},
     {"case": "class22-original-14080", "A_LINENO": 3, "A_AGE": 13, "A_EXPRRP": 1, "A_MARITL": 7, "A_SPOUSE": 2, "PEPAR2": 0, "WSAL_VAL": 3000, "PTOTVAL": 5049.99, "SSI_VAL": 300.0, "A_ENRLW": 1.0, "A_FTPT": 2.0, "A_HSCOL": 0.0, "head": 3, "role": "HEAD", "status": "SINGLE"},
     {"case": "class23-shrunk-14973", "A_LINENO": 1, "A_AGE": 0, "A_EXPRRP": 5, "A_MARITL": 4, "A_SPOUSE": 0, "PEPAR1": 5, "PEPAR2": 0, "WSAL_VAL": 0.0, "PTOTVAL": 0.0, "PAW_VAL": 0.0, "A_ENRLW": 0.0, "A_FTPT": 0.0, "A_HSCOL": 0.0, "PEDISDRS": 0.0, "SEMP_VAL": 0.0, "head": 4, "role": "DEPENDENT"},
     {"case": "class23-shrunk-14973", "A_LINENO": 3, "A_AGE": 0, "A_EXPRRP": 1, "A_MARITL": 1, "A_SPOUSE": 0, "PEPAR1": 1, "PEPAR2": 0, "WSAL_VAL": 0.0, "SSI_VAL": 0.0, "A_ENRLW": 0.0, "A_FTPT": 0.0, "A_HSCOL": 0.0, "head": 3, "role": "HEAD", "status": "SINGLE"},
