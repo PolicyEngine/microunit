@@ -17,6 +17,7 @@ def _person_fixture(**overrides):
         "A_LINENO": np.arange(1, n + 1, dtype=int),
         "A_AGE": np.zeros(n, dtype=int),
         "A_MARITL": np.full(n, 7, dtype=int),
+        "SPOUSE_DEATH_YEAR": np.zeros(n, dtype=int),
         "A_SPOUSE": np.zeros(n, dtype=int),
         "PECOHAB": np.full(n, -1, dtype=int),
         "PEPAR1": np.full(n, -1, dtype=int),
@@ -1447,6 +1448,7 @@ def test_surviving_spouse_requires_dependent_son_daughter_or_stepchild(
     person = _person_fixture(
         A_AGE=[60, age],
         A_MARITL=[4, 7],
+        SPOUSE_DEATH_YEAR=[2023, 0],
         A_EXPRRP=[1, code],
         WSAL_VAL=income,
         PTOTVAL=income,
@@ -1639,6 +1641,7 @@ def _households(draw):
         A_ENRLW=column(st.integers(0, 1)),
         A_FTPT=[1] * n,
         PEDISPHY=column(st.sampled_from([0, 0, 0, 1])),
+        SPOUSE_DEATH_YEAR=column(st.sampled_from([0, 2021, 2022, 2023, 2024])),
     )
     return person, draw(st.permutations(lines)), draw(st.permutations(lines))
 
@@ -1937,6 +1940,7 @@ def _assert_household_claims(rows, filers, result, dropped=frozenset()):
         if status == "SURVIVING_SPOUSE":
             # Section 2(a) can count a child who isn't a dependent.
             assert rows[h].A_MARITL == 4
+            assert rows[h].SPOUSE_DEATH_YEAR in (2022, 2023)
             assert any((h, x) in children for x in rows)
         if rows[h].A_MARITL == 6 and status == "HEAD_OF_HOUSEHOLD":
             assert any(

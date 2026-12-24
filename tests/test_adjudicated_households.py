@@ -9,6 +9,8 @@ classes 14–17. In both versions of seed 3693, line 6 claims both 4 and 5
 under (H). All dependents in these cases are related. Filing statuses reflect
 support for a child filing jointly in class 5, qualifying children outside
 (A)–(G) in classes 6 and 18, and a separated head's resident spouse in class 24.
+The adjudication assumes a recent death for widowed heads, so we supply
+2023 for everyone. Other marital statuses ignore the year.
 """
 
 import pandas as pd
@@ -26,7 +28,9 @@ def _households():
 
 @pytest.mark.parametrize("household", _households())
 def test_adjudicated_household(household):
-    people = household.drop(columns=["case", "head", "role", "status"]).assign(PH_SEQ=1)
+    people = household.drop(columns=["case", "head", "role", "status"]).assign(
+        PH_SEQ=1, SPOUSE_DEATH_YEAR=2023
+    )
     assignments, units = construct_tax_units(people, year=2024)
 
     roles = assignments.tax_unit_role_input.str.decode("ascii")
