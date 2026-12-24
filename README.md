@@ -159,7 +159,9 @@ relationship to either filer counts.
 #### Choosing a claimant
 
 A qualifying child must be under 19, or a student under 24, and younger
-than at least one filer. Assumed permanent disability waives both age tests.
+than at least one filer. The model waives both age tests for assumed
+permanent disability only when the person reports a difficulty and has low
+yearly earnings.
 The child can provide at most half their own support, except that a filing
 parent identified by pointer claims without that support test. A qualifying
 child has no gross income limit.
@@ -267,8 +269,21 @@ and skips these support calculations.
   152(d)(3). The model does not test who paid to maintain the home, including
   for separated heads. It can assign several heads of household in one home
   and can assign that status to a head with no income.
-- Any reported disability flag stands in for permanent and total disability
-  under 22(e)(3). Current enrollment with a full-time flag or high-school
+- The model assumes permanent and total disability under [22(e)(3)](https://www.law.cornell.edu/uscode/text/26/22)
+  when someone reports at least one of the six difficulties and earns at most
+  twelve times SSA's monthly substantial gainful activity amount ($18,600
+  for the year in 2024). It adds wages (`WSAL_VAL`), self-employment
+  (`SEMP_VAL`) and farm self-employment (`FRSE_VAL`), flooring each at zero
+  so losses cannot offset other earnings. Missing values and missing columns
+  count as zero. With no earnings data, the reported difficulty alone still
+  determines the result. Low earnings do not prove disability, so the model
+  still counts too many people. Annual totals can hide months above the limit.
+  The model uses the same limit for everyone because `PEDISEYE` combines
+  blindness and serious difficulty seeing. It cannot establish legal blindness,
+  and the tax definition has no separate blind limit. The model therefore
+  misses legally blind people earning above this limit but within SSA's
+  higher limit for blind people.
+- Current enrollment with a full-time flag or high-school
   or college evidence stands in for the five-month full-time student rule.
   Code 11 assumes an eligible placement without checking placement records.
 - Gross income sums positive wage, self-employment, farm, interest, dividend,
@@ -324,6 +339,12 @@ amount under IRC 151(d), used by the IRC 152(d)(1)(B) gross income test) ships
 as package data at `microunit/data/dependent_gross_income_limit.yaml` and is
 loaded via `importlib.resources`, so the engine does not depend on
 `policyengine-us` being installed.
+
+`microunit/data/substantial_gainful_activity.yaml` contains SSA's
+[monthly amounts for substantial gainful activity](https://www.ssa.gov/oact/cola/sga.html)
+for people who are not blind from 2013 through 2027. The model uses the
+latest amount effective in or before the requested year and multiplies it
+by twelve. Years before 2013 raise `ValueError` in the default mode.
 
 ## Scope
 

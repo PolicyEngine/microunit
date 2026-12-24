@@ -1,12 +1,14 @@
-"""CPS code vocabulary, age tests and the packaged IRC 152(d) income limit.
+"""CPS code vocabulary, age tests and packaged income and earnings limits.
 
 The code helpers describe one person's relationship to the CPS reference
 person. PolicyEngine builds household paths in :mod:`microunit.kinship`.
 A reference code cannot transfer to the unit claiming that reference person.
 Code 10 is a fallback assumption for 152(d)(2)(A)–(G). A more specific path
 such as first cousins takes precedence under (H), with no filing-status credit.
-Code 11 assumes eligible foster placement. Disability flags and enrollment
-are proxies for 22(e)(3) and the five-month student test.
+Code 11 assumes eligible foster placement. A reported difficulty together
+with earnings at or below the annualized substantial gainful activity limit
+stands in for disability under 22(e)(3). Enrollment is a proxy for the
+five-month student test.
 
 Tax-unit construction ranks qualifying-child claims by filing parent,
 estimated AGI and head line, ahead of qualifying-relative claims.
@@ -123,31 +125,21 @@ def related_to_head_or_spouse(relationship_code: int | None) -> bool:
 
 
 @cache
-def _gross_income_limit_values() -> dict:
-    parameter_path = (
-        resources.files("microunit") / "data" / "dependent_gross_income_limit.yaml"
-    )
-    with parameter_path.open("r", encoding="utf-8") as f:
-        return yaml.safe_load(f)["values"]
+def _amount_for_year(name: str, year: int) -> float:
+    path = resources.files("microunit") / "data" / f"{name}.yaml"
+    with path.open("r", encoding="utf-8") as f:
+        values = yaml.safe_load(f)["values"]
+    amounts = {int(str(period)[:4]): entry["value"] for period, entry in values.items()}
+    selected = max((y for y in amounts if y <= year), default=None)
+    if selected is None:
+        raise ValueError(f"No {name.replace('_', ' ')} configured for {year}.")
+    return float(amounts[selected])
 
 
-@cache
 def dependent_gross_income_limit(year: int) -> float:
-    values = _gross_income_limit_values()
+    return _amount_for_year("dependent_gross_income_limit", year)
 
-    def _period_year(period) -> int:
-        if hasattr(period, "year"):
-            return int(period.year)
-        return int(str(period)[:4])
 
-    applicable_years = sorted(
-        _period_year(period) for period in values if _period_year(period) <= year
-    )
-    if not applicable_years:
-        raise ValueError(f"No dependent gross income limit configured for {year}.")
-
-    selected_year = applicable_years[-1]
-    for period, entry in values.items():
-        if _period_year(period) == selected_year:
-            return float(entry["value"])
-    raise ValueError(f"No dependent gross income limit configured for {year}.")
+def substantial_gainful_activity_amount(year: int) -> float:
+    """Return SSA's monthly non-blind amount in dollars."""
+    return _amount_for_year("substantial_gainful_activity", year)
