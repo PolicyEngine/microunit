@@ -200,11 +200,35 @@ def _positive_cents(person: pd.DataFrame, column: str) -> np.ndarray:
     return _round_cents(_positive_series(person, column))
 
 
+def _gross_component(person: pd.DataFrame, column: str, *, cents: bool) -> np.ndarray:
+    """Select interest for the whole table in cents or Census dollars."""
+    positive = _positive_cents if cents else _positive_series
+    if column != "INT_VAL":
+        return positive(person, column)
+    if "TRDINT_VAL" in person:
+        outside = _numeric_array(person, "TRDINT_VAL", default=np.nan)
+        if not np.isnan(outside).all():
+            outside = np.fmax(outside, 0)
+            return _round_cents(outside) if cents else outside
+    total = positive(person, "INT_VAL")
+    if "RINT_VAL1" in person and "RINT_VAL2" in person:
+        total -= positive(person, "RINT_VAL1") + positive(person, "RINT_VAL2")
+        return np.maximum(total, 0)
+    return total
+
+
+def _retirement_interest(person: pd.DataFrame, *, cents: bool) -> np.ndarray:
+    """Restore only interest excluded from gross income for money totals."""
+    positive = _positive_cents if cents else _positive_series
+    total = positive(person, "INT_VAL")
+    outside = _gross_component(person, "INT_VAL", cents=cents)
+    return np.maximum(total - outside, 0)
+
+
 def _gross_income_cents(person: pd.DataFrame) -> np.ndarray:
     cents = np.zeros(len(person), dtype=np.int64)
     for column in _GROSS_COMPONENTS:
-        if column in person:
-            cents += _positive_cents(person, column)
+        cents += _gross_component(person, column, cents=True)
     return cents
 
 
@@ -256,7 +280,7 @@ def _precompute_tax_unit_inputs(person: pd.DataFrame, mode: str) -> pd.DataFrame
         benefits = _positive_cents(person, "SSI_VAL") + _positive_cents(
             person, "PAW_VAL"
         )
-        cents = agi + benefits
+        cents = agi + benefits + _retirement_interest(person, cents=True)
         if "PTOTVAL" in person:
             total = _numeric_array(person, "PTOTVAL", default=np.nan)
             reported = ~np.isnan(total)
@@ -270,7 +294,9 @@ def _precompute_tax_unit_inputs(person: pd.DataFrame, mode: str) -> pd.DataFrame
         )
     else:
         # Census keeps its original dollar ranking and column-level fallback.
-        gross_income = sum(_positive_series(person, name) for name in _GROSS_COMPONENTS)
+        gross_income = sum(
+            _gross_component(person, name, cents=False) for name in _GROSS_COMPONENTS
+        )
         person[_CLAIMANT_INCOME_COLUMN] = gross_income + _positive_series(
             person, "SS_VAL"
         )
@@ -278,6 +304,7 @@ def _precompute_tax_unit_inputs(person: pd.DataFrame, mode: str) -> pd.DataFrame
             _numeric_array(person, "PTOTVAL")
             if "PTOTVAL" in person
             else person[_CLAIMANT_INCOME_COLUMN].to_numpy(dtype=float, copy=False)
+            + _retirement_interest(person, cents=False)
         )
     person[_HAS_DISABILITY_COLUMN] = _has_disability(person)
     person[_IS_FULL_TIME_STUDENT_COLUMN] = _is_full_time_student(person)

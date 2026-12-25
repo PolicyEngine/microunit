@@ -317,11 +317,26 @@ and skips these support calculations.
   or college evidence stands in for the five-month full-time student rule.
   Code 11 assumes an eligible placement without checking placement records.
 - Gross income sums positive wage, self-employment, farm, interest, dividend,
-  rental, capital gain, unemployment, other, annuity and pension amounts. The
-  AGI proxy adds positive Social Security and combines both filers on a joint
-  return. For both estimates, the model rounds each component to cents
+  rental, capital gain, unemployment, other, annuity and pension amounts.
+  Under 26 U.S.C. §§ 408(e)(1) and 501(a), interest credited inside a
+  retirement account isn't gross income in the year it's credited.
+  Both modes exclude it from dependent and claimant income estimates.
+  Total money income (`PTOTVAL`) still counts it, including when estimated.
+  Both modes use interest outside retirement accounts (`TRDINT_VAL`) for
+  the whole table if the column contains any number, including zero.
+  Blank or negative entries then count as zero. For tables spanning survey
+  years before and after the 2019 change, make separate calls for years
+  before 2019 and years from 2019 onward. Older files lack `TRDINT_VAL`.
+  If the column is absent or has no readable number, the model uses
+  total interest (`INT_VAL`) and subtracts
+  `RINT_VAL1` and `RINT_VAL2` only when both columns are present, flooring
+  the result at zero. Older extracts without a complete breakdown can
+  therefore overstate income. Census mode keeps dollar precision.
+  The AGI proxy adds positive Social Security and combines both filers on a joint
+  return. PolicyEngine mode rounds each component to cents before adding
+  or subtracting amounts. It rounds
   using the shortest decimal that reads back as the same float (`repr`),
-  with ties to even, then sums the integer cents. Reported total income
+  with ties to even. Reported total income
   (`PTOTVAL`), SSI and public assistance use the same rounding rule.
   Losses, deductions and actual taxable amounts can change that ranking.
 - A parent by pointer can claim a child who provides most of their own
@@ -341,7 +356,8 @@ without changing their numeric order preserves unit IDs.
 
 Optional evidence columns (used when present, safely defaulted otherwise):
 spouse death year (`SPOUSE_DEATH_YEAR`), income components
-(`WSAL_VAL`, `SEMP_VAL`, `FRSE_VAL`, `INT_VAL`, `DIV_VAL`,
+(`WSAL_VAL`, `SEMP_VAL`, `FRSE_VAL`, `TRDINT_VAL`, `INT_VAL`,
+`RINT_VAL1`, `RINT_VAL2`, `DIV_VAL`,
 `RNT_VAL`, `CAP_VAL`, `UC_VAL`, `OI_VAL`, `ANN_VAL`, `PNSN_VAL`, `SS_VAL`,
 `SSI_VAL`, `PAW_VAL`), total money income (`PTOTVAL`), enrollment
 (`A_ENRLW`, `A_FTPT`, `A_HSCOL`), and disability flags (`PEDISDRS`,

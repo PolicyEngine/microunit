@@ -1,0 +1,1 @@
+The dependent income test and the choice of claimant no longer count interest credited inside retirement accounts. They use `TRDINT_VAL`, or `INT_VAL` less `RINT_VAL1` and `RINT_VAL2`, when the table has those columns.
