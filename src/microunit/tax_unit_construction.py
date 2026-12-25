@@ -727,7 +727,7 @@ class _DependencyRules:
         if not any(x in self.graph.qc[a] for a in filers):
             return False
         return self._is_permanently_disabled(p) or (
-            qualifying_child_age_test(p.age, p.is_full_time_student)
+            qualifying_child_age_test(p.age, p.is_full_time_student, year=self.year)
             and any(p.age < self.rows[a].age for a in filers)
         )
 
@@ -940,7 +940,6 @@ def _determine_final_assignments_for_household_census_documented(
     people: list[_HouseholdPerson],
     year: int,
 ) -> tuple[dict[int, tuple], dict[int, str], dict[tuple, str], dict[int, bool]]:
-    del year
     # Follow the publicly documented Census tax-model flow: married + dependents
     # + others, qualifying-child-only parent-pointer claims, and under-15
     # no-parent fallback to the household's main filing unit.
@@ -967,6 +966,7 @@ def _determine_final_assignments_for_household_census_documented(
             age=person.age,
             is_full_time_student=person.is_full_time_student,
             is_permanently_disabled=person.reports_difficulty,
+            year=year,
         )
         if person.parent_lines and age_eligible:
             parent_units = [

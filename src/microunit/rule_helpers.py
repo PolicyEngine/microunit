@@ -78,16 +78,37 @@ REFERENCE_QUALIFYING_RELATIVE_CODES = frozenset(
 )
 
 
+@cache
+def _age_limits() -> dict[str, dict[int, int]]:
+    path = resources.files("microunit") / "data" / "dependent_age_limits.yaml"
+    with path.open("r", encoding="utf-8") as f:
+        parameters = yaml.safe_load(f)
+    return {
+        name: {start.year: limit for start, limit in parameter["values"].items()}
+        for name, parameter in parameters.items()
+    }
+
+
 def qualifying_child_age_test(
     age: int | float,
     is_full_time_student: bool = False,
     is_permanently_disabled: bool = False,
-    non_student_age_limit: int = 19,
-    student_age_limit: int = 24,
+    non_student_age_limit: int | None = None,
+    student_age_limit: int | None = None,
+    *,
+    year: int | None = None,
 ) -> bool:
+    """Use the latest packaged cutoff when callers omit the tax year."""
     if is_permanently_disabled:
         return True
     age_limit = student_age_limit if is_full_time_student else non_student_age_limit
+    if age_limit is None:
+        limits = _age_limits()["student" if is_full_time_student else "non_student"]
+        # Extend the first cutoff back for years before the table starts.
+        start = max(
+            (y for y in limits if year is None or y <= year), default=min(limits)
+        )
+        age_limit = limits[start]
     return float(age) < age_limit
 
 
