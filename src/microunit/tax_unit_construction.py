@@ -15,16 +15,20 @@ code alone cannot make the reference person a dependent. A resident parent
 identified by code or pointer rules out the under-15 presumption.
 
 A couple stays joint if either spouse passes the qualifying-child relationship
-and both age tests for a filing unit, regardless of support. Widowed status
-proxies for the death-year window. Section 2(a) tests sons, daughters and
+and both age tests for a filing unit, regardless of support. A widowed head needs
+a reported or imputed death in the prior two tax years to qualify as a
+surviving spouse. Section 2(a) tests sons, daughters and
 stepchildren separately, even when ordinary claims on them are barred.
 Census mode has its own assignment logic and skips support calculations.
 """
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Context
+from functools import partial
+from numbers import Real
 from typing import Any
 
 import numpy as np
@@ -80,6 +84,7 @@ class _HouseholdPerson:
     age: int
     relationship_code: int | None
     marital_status: int
+    spouse_death_year: int | None
     spouse_line: int | None
     parent_lines: tuple[int, ...]
     gross_income_cents: int
@@ -314,6 +319,10 @@ def _prepare_household_people(
                 age=int(row["A_AGE"]),
                 relationship_code=relationship_code,
                 marital_status=int(row.get("A_MARITL", 7)),
+                # Reuse the pointer parser for a positive whole year here.
+                spouse_death_year=_pointer_line(row, "SPOUSE_DEATH_YEAR", True)
+                if policyengine
+                else None,
                 spouse_line=_pointer_line(row, "A_SPOUSE", policyengine),
                 parent_lines=parent_lines,
                 gross_income_cents=int(row[_GROSS_INCOME_COLUMN])
@@ -639,12 +648,27 @@ def _resolve_claims(
     return winners, [weakest_first[i] for i in sorted(dropped)]
 
 
+def _surviving_spouse_draw(seed: int, household_id: int, line_no: int) -> float:
+    """A repeatable number in [0, 1) for one person."""
+    digest = hashlib.sha256(f"{seed}:{household_id}:{line_no}".encode("ascii"))
+    return (int.from_bytes(digest.digest()[:8], "big") >> 11) / 2**53
+
+
 class _DependencyRules:
     """Build one claim per eligible pair before selecting the filers."""
 
     def __init__(
-        self, graph: KinshipGraph, units: dict[tuple, _BaseTaxUnit], year: int
+        self,
+        graph: KinshipGraph,
+        units: dict[tuple, _BaseTaxUnit],
+        year: int,
+        *,
+        surviving_spouse_share: float | None = None,
+        surviving_spouse_seed: int | None = None,
     ) -> None:
+        self.year = year
+        self.surviving_spouse_share = surviving_spouse_share
+        self.surviving_spouse_seed = surviving_spouse_seed
         self.graph = graph
         self.rows = graph.by_line
         self.units = units
@@ -771,10 +795,23 @@ class _DependencyRules:
         claims, self.dropped_claims = _resolve_claims(choices, keep_joint_if_filing)
         return claims
 
+    def _inside_death_window(self, person: _HouseholdPerson) -> bool:
+        if person.spouse_death_year is not None:
+            return person.spouse_death_year in (self.year - 2, self.year - 1)
+        if self.surviving_spouse_share is None:
+            return False
+        return (
+            _surviving_spouse_draw(
+                self.surviving_spouse_seed, person.household_id, person.line_no
+            )
+            < self.surviving_spouse_share
+        )
+
     def surviving_spouse(self, unit: _BaseTaxUnit, claims: dict[tuple, _Claim]) -> bool:
         """IRC 2(a) disregards 152(b)(1), (b)(2) and (d)(1)(B)."""
         head = unit.claimant_lines[0]
-        if self.rows[head].marital_status != 4:
+        person = self.rows[head]
+        if person.marital_status != 4 or not self._inside_death_window(person):
             return False
         filers = self.units.keys() - claims.keys()
         for key, other in self.units.items():
@@ -807,12 +844,20 @@ def _determine_final_assignments_for_household_policyengine(
     people: list[_HouseholdPerson],
     year: int,
     *,
+    surviving_spouse_share: float | None = None,
+    surviving_spouse_seed: int | None = None,
     basis_by_person: dict[int, str] | None = None,
 ) -> tuple[dict[int, tuple], dict[int, str], dict[tuple, str], dict[int, bool]]:
     """Optionally record assignment evidence by row index for diagnostics."""
     graph = KinshipGraph(people)
     units, by_person, _ = _build_base_tax_units(people, graph)
-    rules = _DependencyRules(graph, units, year)
+    rules = _DependencyRules(
+        graph,
+        units,
+        year,
+        surviving_spouse_share=surviving_spouse_share,
+        surviving_spouse_seed=surviving_spouse_seed,
+    )
     claims = rules.settle()
     bases = basis_by_person if basis_by_person is not None else {}
     assignments = {}
@@ -971,6 +1016,9 @@ def construct_tax_units(
     person: pd.DataFrame,
     year: int,
     mode: str = POLICYENGINE_MODE,
+    *,
+    surviving_spouse_share: float | None = None,
+    surviving_spouse_seed: int | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     required_columns = {
         "PH_SEQ",
@@ -997,6 +1045,26 @@ def construct_tax_units(
             + ", ".join(sorted(SUPPORTED_TAX_UNIT_CONSTRUCTION_MODES))
         )
 
+    if surviving_spouse_share is not None or surviving_spouse_seed is not None:
+        if mode != POLICYENGINE_MODE:
+            raise ValueError(
+                "surviving_spouse_share and surviving_spouse_seed require policyengine mode"
+            )
+        if surviving_spouse_share is None or surviving_spouse_seed is None:
+            raise ValueError(
+                "Provide both surviving_spouse_share and surviving_spouse_seed"
+            )
+        if (
+            isinstance(surviving_spouse_share, bool)
+            or not isinstance(surviving_spouse_share, Real)
+            or not 0 <= surviving_spouse_share <= 1
+        ):
+            raise ValueError("surviving_spouse_share must be a number from 0 to 1")
+        if isinstance(surviving_spouse_seed, bool) or not isinstance(
+            surviving_spouse_seed, (int, np.integer)
+        ):
+            raise ValueError("surviving_spouse_seed must be an integer")
+
     original_index = person.index
     person = _precompute_tax_unit_inputs(person.reset_index(drop=True), mode)
     if mode == POLICYENGINE_MODE:
@@ -1015,7 +1083,11 @@ def construct_tax_units(
     household_related_flag_by_row: dict[Any, bool] = {}
 
     assignment_fn = (
-        _determine_final_assignments_for_household_policyengine
+        partial(
+            _determine_final_assignments_for_household_policyengine,
+            surviving_spouse_share=surviving_spouse_share,
+            surviving_spouse_seed=surviving_spouse_seed,
+        )
         if mode == POLICYENGINE_MODE
         else _determine_final_assignments_for_household_census_documented
     )

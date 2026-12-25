@@ -75,7 +75,7 @@ from microunit import construct_tax_units
 person_assignments, tax_unit = construct_tax_units(person, year=2024)
 ```
 
-`construct_tax_units(person, year, mode="policyengine")` returns:
+`construct_tax_units(person, year, mode="policyengine", *, surviving_spouse_share=None, surviving_spouse_seed=None)` returns:
 
 - **`person_assignments`** (indexed like the input): `TAX_ID` (`int64`,
   dense 1-based id), `tax_unit_role_input` (bytes: `HEAD` / `SPOUSE` /
@@ -221,11 +221,38 @@ Without a spouse link, a separated head files as `HEAD_OF_HOUSEHOLD` if they
 claim a child, stepchild or foster child of their own. Otherwise they file
 as `SEPARATE`.
 
-For `SURVIVING_SPOUSE`, the model assumes a widowed head (`A_MARITL=4`)
-is within the two tax years after the spouse's death because the actual
-year is unknown. It tests each resident son, daughter or stepchild under
-2(a), disregarding only the dependent-taxpayer, joint-return and gross
-income bars in 152(b)(1), (b)(2) and (d)(1)(B). The child can file separately
+By default, a widowed head (`A_MARITL=4`) files as `HEAD_OF_HOUSEHOLD`
+if a qualifying child or another dependent confers that status, and as
+`SINGLE` otherwise. For `SURVIVING_SPOUSE`, the spouse must have died in
+one of the two tax years before `year` (2022 or 2023 for a 2024 return).
+Supply the calendar year in `SPOUSE_DEATH_YEAR` on the head's row.
+Any other known year leaves the default in place. For the year of the death,
+the law treats the survivor as married all year and allows a joint return.
+The model has no tax unit for a deceased spouse and cannot model that return.
+It gives the default status instead, which usually overstates the tax.
+
+Give the year with four digits: the model reads any positive number as a known
+year, so a yes-or-no flag would rule the status out. A missing column, blank,
+zero or negative value means the year is unknown.
+In PolicyEngine mode, callers can supply both `surviving_spouse_share`
+(a probability from 0 to 1) and `surviving_spouse_seed` (a Python or NumPy
+integer) to impute whether an unknown year falls inside the window.
+The draw repeats for the same seed, household ID and line number. A known
+year always takes precedence. The package supplies no share. Measure it among
+widowed heads who have a child qualifying under section 2(a), because a share
+of all widowed people, most of them older, would be far too low. Callers should
+record the source of any share they use. Census mode ignores the column
+and rejects both options.
+
+The American Community Survey item `MARHW` asks about widowhood in the past
+12 months. Interviews run throughout the year, so a yes can refer to a death
+in the survey year or the previous year. The item alone cannot establish
+`SPOUSE_DEATH_YEAR`, and the package does not convert it.
+
+Even inside the window, a widowed head needs a resident son, daughter or
+stepchild who qualifies under section 2(a). The test disregards only
+the dependent-taxpayer, joint-return and gross income bars in
+152(b)(1), (b)(2) and (d)(1)(B). The child can file separately
 from the head. The restriction on claiming the reference person does not
 apply to this test. If the child passes the qualifying-child tests for any
 filing unit, only the unit that 152(c)(4) ranks first can count the child.
@@ -278,6 +305,9 @@ and skips these support calculations.
   count as zero. With no earnings data, the reported difficulty alone still
   determines the result. Low earnings do not prove disability, so the model
   still counts too many people. Annual totals can hide months above the limit.
+  From 2020 on, a full year of work at $7.25 an hour also stays under the limit,
+  although the IRS treats such work as substantial. The model misses people who
+  became disabled partway through the year after earning more than the limit.
   The model uses the same limit for everyone because `PEDISEYE` combines
   blindness and serious difficulty seeing. It cannot establish legal blindness,
   and the tax definition has no separate blind limit. The model therefore
@@ -310,7 +340,8 @@ even when supplied as strings or unsigned integers. Renumbering lines
 without changing their numeric order preserves unit IDs.
 
 Optional evidence columns (used when present, safely defaulted otherwise):
-income components (`WSAL_VAL`, `SEMP_VAL`, `FRSE_VAL`, `INT_VAL`, `DIV_VAL`,
+spouse death year (`SPOUSE_DEATH_YEAR`), income components
+(`WSAL_VAL`, `SEMP_VAL`, `FRSE_VAL`, `INT_VAL`, `DIV_VAL`,
 `RNT_VAL`, `CAP_VAL`, `UC_VAL`, `OI_VAL`, `ANN_VAL`, `PNSN_VAL`, `SS_VAL`,
 `SSI_VAL`, `PAW_VAL`), total money income (`PTOTVAL`), enrollment
 (`A_ENRLW`, `A_FTPT`, `A_HSCOL`), and disability flags (`PEDISDRS`,
@@ -318,7 +349,7 @@ income components (`WSAL_VAL`, `SEMP_VAL`, `FRSE_VAL`, `INT_VAL`, `DIV_VAL`,
 codes follow the CPS ASEC `A_EXPRRP` recode, exposed as
 `microunit.CPSRelationshipCode`. PolicyEngine raises `ValueError` for
 duplicate `PTOTVAL`, `SSI_VAL` or `PAW_VAL` columns, and for a household ID,
-line number or pointer that isn't a whole number.
+line number, pointer or `SPOUSE_DEATH_YEAR` that isn't a whole number.
 
 ### ACS column mapping is the consumer's responsibility
 

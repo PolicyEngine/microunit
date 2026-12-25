@@ -1,0 +1,1 @@
+Widowed heads now file as head of household or single unless their spouse died in the two prior tax years and a child qualifies under section 2(a). The new `SPOUSE_DEATH_YEAR` column gives the year, or callers impute it with `surviving_spouse_share` and `surviving_spouse_seed`.

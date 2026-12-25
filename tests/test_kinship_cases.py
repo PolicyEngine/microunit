@@ -44,6 +44,8 @@ def _person(
         "PEDISPHY": int(disabled),
         "WSAL_VAL": wages,
         "PTOTVAL": wages,
+        # Keep widowed heads inside the window for the child tests.
+        "SPOUSE_DEATH_YEAR": 2023 if marital == 4 else 0,
         **overrides,
     }
 
