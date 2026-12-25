@@ -4,8 +4,58 @@ import pandas as pd
 import pytest
 from test_kinship_cases import CASES, HOH, SINGLE, SURVIVING, _person, actual
 
-from microunit import CPSRelationshipCode, construct_tax_units
+from microunit import (
+    CPSRelationshipCode,
+    construct_tax_units,
+    qualifying_child_age_test,
+    rule_helpers,
+)
 from microunit import tax_unit_construction as tax
+
+
+@pytest.mark.parametrize(
+    "year,income,monthly",
+    [
+        (2013, 3900, 1040),
+        (2018, 4150, 1180),
+        (2024, 5050, 1550),
+        (2025, 5200, 1620),
+        (2026, 5300, 1690),
+        (2030, 5300, 1770),
+    ],
+)
+def test_packaged_limits(year, income, monthly):
+    assert rule_helpers.dependent_gross_income_limit(year) == income
+    assert rule_helpers.substantial_gainful_activity_amount(year) == monthly
+    for student, cutoff in [(False, 19), (True, 24)]:
+        assert qualifying_child_age_test(cutoff - 1, student, year=year)
+        assert not qualifying_child_age_test(cutoff, student, year=year)
+
+
+@pytest.mark.parametrize("age", [18, 19, 23, 24])
+@pytest.mark.parametrize("student", [False, True])
+def test_age_boundaries(age, student):
+    expected = age < (24 if student else 19)
+    assert qualifying_child_age_test(age, student, year=2024) == expected
+    assert qualifying_child_age_test(age, student) == expected
+
+
+def test_age_overrides():
+    assert qualifying_child_age_test(19, False, False, 20, 25)
+    assert qualifying_child_age_test(24, True, student_age_limit=25, year=2024)
+    assert not qualifying_child_age_test(24, True, year=1988)
+    assert qualifying_child_age_test(45, True, True, year=2024)
+
+
+@pytest.mark.parametrize("mode", ["policyengine", "census_documented"])
+def test_age_cutoff_changes_by_tax_year(monkeypatch, mode):
+    limits = {"non_student": {2013: 17, 2025: 18}, "student": {1989: 24}}
+    monkeypatch.setattr(rule_helpers, "_age_limits", lambda: limits)
+    assert qualifying_child_age_test(17)
+    rows = [_person(1, 45, 1, 50000), _person(2, 17, 5, 9000, parents=[1])]
+    for year, expected in [(2024, [1, 2]), (2025, [1, 1])]:
+        assignments, _ = construct_tax_units(pd.DataFrame(rows), year, mode=mode)
+        assert assignments.TAX_ID.tolist() == expected
 
 
 def _rules(rows):
