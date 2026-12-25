@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.1.6] - 2026-12-25
+
+### Fixed
+
+- The dependent income test and the choice of claimant no longer count interest credited inside retirement accounts. They use `TRDINT_VAL`, or `INT_VAL` less `RINT_VAL1` and `RINT_VAL2`, when the table has those columns.
+
+
 ## [0.1.5] - 2026-12-25
 
 ### Fixed
