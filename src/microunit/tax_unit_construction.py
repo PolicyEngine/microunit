@@ -200,11 +200,24 @@ def _positive_cents(person: pd.DataFrame, column: str) -> np.ndarray:
     return _round_cents(_positive_series(person, column))
 
 
+def _gross_component(person: pd.DataFrame, column: str, *, cents: bool) -> np.ndarray:
+    """Select interest by table schema before summing in cents or Census dollars."""
+    positive = _positive_cents if cents else _positive_series
+    if column != "INT_VAL":
+        return positive(person, column)
+    if "TRDINT_VAL" in person:
+        return positive(person, "TRDINT_VAL")
+    total = positive(person, "INT_VAL")
+    if "RINT_VAL1" in person and "RINT_VAL2" in person:
+        total -= positive(person, "RINT_VAL1") + positive(person, "RINT_VAL2")
+        return np.maximum(total, 0)
+    return total
+
+
 def _gross_income_cents(person: pd.DataFrame) -> np.ndarray:
     cents = np.zeros(len(person), dtype=np.int64)
     for column in _GROSS_COMPONENTS:
-        if column in person:
-            cents += _positive_cents(person, column)
+        cents += _gross_component(person, column, cents=True)
     return cents
 
 
@@ -270,7 +283,9 @@ def _precompute_tax_unit_inputs(person: pd.DataFrame, mode: str) -> pd.DataFrame
         )
     else:
         # Census keeps its original dollar ranking and column-level fallback.
-        gross_income = sum(_positive_series(person, name) for name in _GROSS_COMPONENTS)
+        gross_income = sum(
+            _gross_component(person, name, cents=False) for name in _GROSS_COMPONENTS
+        )
         person[_CLAIMANT_INCOME_COLUMN] = gross_income + _positive_series(
             person, "SS_VAL"
         )

@@ -317,8 +317,15 @@ and skips these support calculations.
   or college evidence stands in for the five-month full-time student rule.
   Code 11 assumes an eligible placement without checking placement records.
 - Gross income sums positive wage, self-employment, farm, interest, dividend,
-  rental, capital gain, unemployment, other, annuity and pension amounts. The
-  AGI proxy adds positive Social Security and combines both filers on a joint
+  rental, capital gain, unemployment, other, annuity and pension amounts.
+  Both modes use interest outside retirement accounts (`TRDINT_VAL`) for
+  the whole table. Blank or negative values count as zero. If the column
+  is absent, the model uses total interest (`INT_VAL`) and subtracts
+  `RINT_VAL1` and `RINT_VAL2` only when both columns are present, flooring
+  the result at zero. Older extracts without a complete breakdown can
+  therefore overstate income. PolicyEngine rounds each amount to cents
+  before subtraction. Census mode keeps dollar precision.
+  The AGI proxy adds positive Social Security and combines both filers on a joint
   return. For both estimates, the model rounds each component to cents
   using the shortest decimal that reads back as the same float (`repr`),
   with ties to even, then sums the integer cents. Reported total income
@@ -341,7 +348,8 @@ without changing their numeric order preserves unit IDs.
 
 Optional evidence columns (used when present, safely defaulted otherwise):
 spouse death year (`SPOUSE_DEATH_YEAR`), income components
-(`WSAL_VAL`, `SEMP_VAL`, `FRSE_VAL`, `INT_VAL`, `DIV_VAL`,
+(`WSAL_VAL`, `SEMP_VAL`, `FRSE_VAL`, `TRDINT_VAL`, `INT_VAL`,
+`RINT_VAL1`, `RINT_VAL2`, `DIV_VAL`,
 `RNT_VAL`, `CAP_VAL`, `UC_VAL`, `OI_VAL`, `ANN_VAL`, `PNSN_VAL`, `SS_VAL`,
 `SSI_VAL`, `PAW_VAL`), total money income (`PTOTVAL`), enrollment
 (`A_ENRLW`, `A_FTPT`, `A_HSCOL`), and disability flags (`PEDISDRS`,
