@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.1.5] - 2026-12-25
+
+### Fixed
+
+- Widowed heads now file as head of household or single unless their spouse died in the two prior tax years and a child qualifies under section 2(a). The new `SPOUSE_DEATH_YEAR` column gives the year, or callers impute it with `surviving_spouse_share` and `surviving_spouse_seed`.
+
+
 ## [0.1.4] - 2026-12-24
 
 ### Fixed
