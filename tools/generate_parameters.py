@@ -70,20 +70,20 @@ def generate(output: Path):
     )
     income = yaml.safe_load(income_text)
     income["values"] = _amounts(income)
-    # Pending reconciliation, keep microunit's carry-forward for 2027.
-    if income["values"].get(date(2027, 1, 1), {}).get("value") == 5_500:
-        del income["values"][date(2027, 1, 1)]
-        income["metadata"]["note"] = (
-            "The model's 2027 increase is excluded pending reconciliation."
-        )
 
     sga = read("ssa/sga/non_blind.yaml")
     amounts = _amounts(sga)
-    # SSA published this local entry beyond the model's last explicit date.
+    # SSA has published 2027; the model's series ends in 2026. The model's own
+    # entry takes over as soon as it has one.
     if date(2027, 1, 1) not in amounts:
         amounts[date(2027, 1, 1)] = {
             "value": 1_770,
-            "note": "Retained from microunit's SSA table pending reconciliation.",
+            "reference": [
+                {
+                    "title": "Cost-of-Living Increase and Other Determinations for 2027, Federal Register 2026-21796, page 67385",
+                    "href": "https://www.federalregister.gov/d/2026-21796",
+                }
+            ],
         }
     sga["metadata"]["period"] = "month"
     sga["metadata"]["reference"].extend(

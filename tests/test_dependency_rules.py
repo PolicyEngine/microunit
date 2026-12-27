@@ -21,7 +21,8 @@ from microunit import tax_unit_construction as tax
         (2024, 5050, 1550),
         (2025, 5200, 1620),
         (2026, 5300, 1690),
-        (2030, 5300, 1770),
+        (2027, 5500, 1770),
+        (2030, 5500, 1770),
     ],
 )
 def test_packaged_limits(year, income, monthly):

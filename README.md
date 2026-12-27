@@ -388,24 +388,24 @@ to preserve its earlier behavior, including for students before 1989.
 Use Python 3.13 and the optional development extra to reproduce the snapshots.
 
 ```bash
-uv pip install -e ".[dev,parameters]" "policyengine-us==2.276.19"
+uv pip install -e ".[dev,parameters]"
 python tools/generate_parameters.py --output-dir build/parameters
 diff -ru src/microunit/data build/parameters
 ```
 
 Review differences before running `python tools/generate_parameters.py` to
-refresh the package. Run `pytest tests/test_generated_parameters.py` to
-check the files, including their source version. The test skips if the
-model distribution is absent. To check a newer release, install that
-version before comparing.
+refresh the package. `pytest tests/test_generated_parameters.py` compares the
+amounts and their dates with the installed model, whichever version that is.
+On the version that a file names as its source, it compares the whole file.
+The test skips if the model isn't installed. The `Parameters` job of every
+pull request installs the newest release and fails when an amount differs.
 
 The generator reads published dates from the model's parameter YAML under
 `gov.irs.dependent.ineligible_age`, `gov.irs.income.exemption.amount` and
 `gov.ssa.sga.non_blind`. It does not run the model's projections.
-Microunit carries the last packaged value forward. Two 2027 differences
-remain open in 2.276.19. The package retains the 2026 income limit of
-$5,300 despite the model's $5,500 entry. It also keeps the local SSA
-amount of $1,770 because the model's series ends in 2026 at $1,690.
+Microunit carries the last packaged value forward. One amount doesn't come
+from the model: its SSA series ends in 2026 at $1,690, so the generator adds
+SSA's $1,770 for 2027 until the model has its own entry.
 
 ## Scope
 
