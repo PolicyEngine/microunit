@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.1.7] - 2026-12-27
+
+### Changed
+
+- Generate the dated dependency limits from policyengine-us, look up the age limits by tax year, and use the published 2027 income limit for a qualifying relative ($5,500 instead of $5,300).
+
+
 ## [0.1.6] - 2026-12-25
 
 ### Fixed
