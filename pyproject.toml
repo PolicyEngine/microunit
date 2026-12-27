@@ -41,6 +41,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+parameters = ["policyengine-us"]
 dev = [
     "hypothesis>=6",
     "pytest>=7.0",
@@ -55,14 +56,14 @@ Repository = "https://github.com/PolicyEngine/microunit"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/microunit"]
-# Ship packaged rule data (the qualifying-relative gross income limit YAML)
-# alongside the Python modules.
+# Ship all generated rule data alongside the Python modules.
 artifacts = ["src/microunit/data/*.yaml"]
 
 [tool.hatch.build.targets.sdist]
 include = [
     "src/microunit",
     "tests",
+    "tools/generate_parameters.py",
     "README.md",
     "CHANGELOG.md",
 ]

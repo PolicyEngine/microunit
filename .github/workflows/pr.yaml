@@ -45,6 +45,24 @@ jobs:
           fail_ci_if_error: false
           verbose: true
 
+  Parameters:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+      - name: Install uv
+        uses: astral-sh/setup-uv@v8.1.0
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: uv pip install -e ".[dev,parameters]" --system
+      - name: Compare the packaged amounts with the newest policyengine-us
+        env:
+          MICROUNIT_REQUIRE_MODEL: "1"
+        run: pytest tests/test_generated_parameters.py -v -rs
+
   Build:
     runs-on: ubuntu-latest
     steps:
