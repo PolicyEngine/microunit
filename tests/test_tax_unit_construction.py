@@ -2164,3 +2164,18 @@ def test_construct_tax_units_household_properties(household):
     # Which of two equally ranked claims to drop can depend on line numbers.
     if not dropped:
         _assert_renumbering(rows, labels, results[1], results[3], ties)
+
+
+@settings(_PROPERTY_SETTINGS, max_examples=100)
+@given(_households())
+def test_blank_or_matching_student_answers_preserve_units(household):
+    person, _, _ = household
+    enrolled = person["A_ENRLW"].eq(1)
+    matching = enrolled & (person["A_FTPT"].eq(1) | person["A_HSCOL"].isin([1, 2]))
+    for mode in ("policyengine", "census_documented"):
+        expected = construct_tax_units(person, year=2024, mode=mode)
+        for answers in (pd.NA, matching):
+            supplied = person.assign(FULL_TIME_STUDENT_IN_TAX_YEAR=answers)
+            actual = construct_tax_units(supplied, year=2024, mode=mode)
+            for result, baseline in zip(actual, expected, strict=True):
+                pd.testing.assert_frame_equal(result, baseline)

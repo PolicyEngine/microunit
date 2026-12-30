@@ -166,6 +166,13 @@ The child can provide at most half their own support, except that a filing
 parent identified by pointer claims without that support test. A qualifying
 child has no gross income limit.
 
+Supply `FULL_TIME_STUDENT_IN_TAX_YEAR` when you know whether the person
+was a full-time student during part of each of at least five calendar
+months of the tax year (IRC 152(c)(3) and (f)(2)). In PolicyEngine mode
+the answer overrides current enrollment only for the age test. With no
+answer, the survey test counts even part-time high school and college
+students. Census mode ignores the column and always uses the survey test.
+
 Under IRC 152(c)(4) a filing parent has priority, whether a pointer or code
 5 or 8 identifies them, and a stepparent counts. Among parents filing
 separately, or among nonparents if no parent qualifies, the highest
@@ -313,20 +320,22 @@ and skips these support calculations.
   and the tax definition has no separate blind limit. The model therefore
   misses legally blind people earning above this limit but within SSA's
   higher limit for blind people.
-- Current enrollment with a full-time flag or high-school
-  or college evidence stands in for the five-month full-time student rule.
+- The survey test uses current enrollment with a full-time flag or
+  high-school or college evidence.
   Code 11 assumes an eligible placement without checking placement records.
 - Gross income sums positive wage, self-employment, farm, interest, dividend,
   rental, capital gain, unemployment, other, annuity and pension amounts.
   Under 26 U.S.C. §§ 408(e)(1) and 501(a), interest credited inside a
   retirement account isn't gross income in the year it's credited.
-  Both modes exclude it from dependent and claimant income estimates.
+  The dependent income test and the income that ranks claimants leave it
+  out. In Census mode total money income decides first, so there it matters
+  only for ties.
   Total money income (`PTOTVAL`) still counts it, including when estimated.
   Both modes use interest outside retirement accounts (`TRDINT_VAL`) for
   the whole table if the column contains any number, including zero.
-  Blank or negative entries then count as zero. For tables spanning survey
-  years before and after the 2019 change, make separate calls for years
-  before 2019 and years from 2019 onward. Older files lack `TRDINT_VAL`.
+  Blank or negative entries then count as zero.
+  The regular survey files before 2019 have no `TRDINT_VAL`. Don't put them
+  in one call with later files, or their interest counts as zero.
   If the column is absent or has no readable number, the model uses
   total interest (`INT_VAL`) and subtracts
   `RINT_VAL1` and `RINT_VAL2` only when both columns are present, flooring
@@ -360,11 +369,14 @@ spouse death year (`SPOUSE_DEATH_YEAR`), income components
 `RINT_VAL1`, `RINT_VAL2`, `DIV_VAL`,
 `RNT_VAL`, `CAP_VAL`, `UC_VAL`, `OI_VAL`, `ANN_VAL`, `PNSN_VAL`, `SS_VAL`,
 `SSI_VAL`, `PAW_VAL`), total money income (`PTOTVAL`), enrollment
-(`A_ENRLW`, `A_FTPT`, `A_HSCOL`), and disability flags (`PEDISDRS`,
+(`A_ENRLW`, `A_FTPT`, `A_HSCOL`), tax-year study
+(`FULL_TIME_STUDENT_IN_TAX_YEAR`: 1 or True for yes, 0 or False for no,
+blank for unknown), and disability flags (`PEDISDRS`,
 `PEDISEAR`, `PEDISEYE`, `PEDISOUT`, `PEDISPHY`, `PEDISREM`). Relationship
 codes follow the CPS ASEC `A_EXPRRP` recode, exposed as
 `microunit.CPSRelationshipCode`. PolicyEngine raises `ValueError` for
-duplicate `PTOTVAL`, `SSI_VAL` or `PAW_VAL` columns, and for a household ID,
+an invalid or duplicate tax-year study answer column, duplicate
+`PTOTVAL`, `SSI_VAL` or `PAW_VAL` columns, and for a household ID,
 line number, pointer or `SPOUSE_DEATH_YEAR` that isn't a whole number.
 
 ### ACS column mapping is the consumer's responsibility

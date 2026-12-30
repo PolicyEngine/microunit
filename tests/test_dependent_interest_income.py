@@ -199,3 +199,30 @@ def test_dropping_matching_totals_preserves_units(mode):
 
 def test_no_interest_columns():
     assert _adult_child_role() == b"DEPENDENT"
+
+
+def test_blank_outside_interest_uses_both_retirement_columns():
+    people = pd.DataFrame(
+        {"TRDINT_VAL": [None], "INT_VAL": 6100, "RINT_VAL1": 2000, "RINT_VAL2": 4000}
+    )
+    assert estimate_dependent_gross_income(people).tolist() == [100]
+
+
+def test_estimated_money_income_restores_both_retirement_columns():
+    people = _parents().drop(columns="TRDINT_VAL")
+    people["RINT_VAL1"] = [3000, 0, 0]
+    people["RINT_VAL2"] = [3000, 0, 0]
+    inputs = _precompute_tax_unit_inputs(people.copy(), POLICYENGINE_MODE)
+    assert inputs.loc[0, _SUPPORT_INCOME_COLUMN] == (36_000 * 200, 36_000 * 200)
+    assignments, _ = construct_tax_units(people, year=YEAR, mode=CENSUS_DOCUMENTED_MODE)
+    first, second, child = assignments["TAX_ID"]
+    assert second != first == child
+
+
+def test_census_blank_outside_interest_uses_total_to_break_tie():
+    people = _parents()
+    people["TRDINT_VAL"] = None
+    people["PTOTVAL"] = [36_000, 36_000, 0]
+    assignments, _ = construct_tax_units(people, year=YEAR, mode=CENSUS_DOCUMENTED_MODE)
+    first, second, child = assignments["TAX_ID"]
+    assert second != first == child

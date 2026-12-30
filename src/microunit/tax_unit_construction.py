@@ -245,16 +245,37 @@ def _has_disability(person: pd.DataFrame) -> np.ndarray:
     return has_disability
 
 
-def _is_full_time_student(person: pd.DataFrame) -> np.ndarray:
+def _is_full_time_student(person: pd.DataFrame, mode: str) -> np.ndarray:
     enrolled_values = _numeric_array(person, "A_ENRLW")
     full_time_values = _numeric_array(person, "A_FTPT")
     school_level_values = _numeric_array(person, "A_HSCOL")
     # Limit this to tax-unit construction: CPS TAX_ID behavior treats current
     # high-school or college enrollment as strong student evidence for young
     # adults even when the full-time flag is absent or part-time.
-    return ((enrolled_values == 1) & (full_time_values == 1)) | (
+    students = ((enrolled_values == 1) & (full_time_values == 1)) | (
         (enrolled_values == 1) & np.isin(school_level_values, [1, 2])
     )
+    column = "FULL_TIME_STUDENT_IN_TAX_YEAR"
+    if mode != POLICYENGINE_MODE or column not in person:
+        return students
+
+    answers = person[column]
+    if not isinstance(answers, pd.Series):
+        raise ValueError(f"Duplicate column: {column}")
+    error = f"{column} requires 0, 1 or a blank"
+    for index, value in enumerate(answers):
+        if not pd.api.types.is_scalar(value):
+            raise ValueError(error)
+        if pd.isna(value) or (isinstance(value, str) and not value.strip()):
+            continue
+        try:
+            answer = _integer_id(value, column)
+        except ValueError:
+            raise ValueError(error) from None
+        if answer not in (0, 1):
+            raise ValueError(error)
+        students[index] = bool(answer)
+    return students
 
 
 def _precompute_tax_unit_inputs(person: pd.DataFrame, mode: str) -> pd.DataFrame:
@@ -307,7 +328,7 @@ def _precompute_tax_unit_inputs(person: pd.DataFrame, mode: str) -> pd.DataFrame
             + _retirement_interest(person, cents=False)
         )
     person[_HAS_DISABILITY_COLUMN] = _has_disability(person)
-    person[_IS_FULL_TIME_STUDENT_COLUMN] = _is_full_time_student(person)
+    person[_IS_FULL_TIME_STUDENT_COLUMN] = _is_full_time_student(person, mode)
     return person
 
 
