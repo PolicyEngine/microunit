@@ -320,13 +320,15 @@ and skips these support calculations.
   rental, capital gain, unemployment, other, annuity and pension amounts.
   Under 26 U.S.C. §§ 408(e)(1) and 501(a), interest credited inside a
   retirement account isn't gross income in the year it's credited.
-  Both modes exclude it from dependent and claimant income estimates.
+  The dependent income test and the income that ranks claimants leave it
+  out. In Census mode total money income decides first, so there it matters
+  only for ties.
   Total money income (`PTOTVAL`) still counts it, including when estimated.
   Both modes use interest outside retirement accounts (`TRDINT_VAL`) for
   the whole table if the column contains any number, including zero.
-  Blank or negative entries then count as zero. For tables spanning survey
-  years before and after the 2019 change, make separate calls for years
-  before 2019 and years from 2019 onward. Older files lack `TRDINT_VAL`.
+  Blank or negative entries then count as zero.
+  The regular survey files before 2019 have no `TRDINT_VAL`. Don't put them
+  in one call with later files, or their interest counts as zero.
   If the column is absent or has no readable number, the model uses
   total interest (`INT_VAL`) and subtracts
   `RINT_VAL1` and `RINT_VAL2` only when both columns are present, flooring
