@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- towncrier release notes start -->
 
+## [0.2.0] - 2026-12-30
+
+### Added
+
+- PolicyEngine mode accepts `FULL_TIME_STUDENT_IN_TAX_YEAR` for the qualifying child age test. Missing answers keep the existing enrollment test.
+
+
 ## [0.1.7] - 2026-12-27
 
 ### Changed
